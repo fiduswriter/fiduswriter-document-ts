@@ -1,6 +1,6 @@
 {
   "name": "@fiduswriter/document",
-  "version": "0.3.42",
+  "version": "0.3.43",
   "description": "Fidus Writer document schema, importers and exporters",
   "keywords": [
     "fiduswriter",
