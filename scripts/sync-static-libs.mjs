@@ -12,7 +12,15 @@
  * pagination packages installed at build time, and ships in the published
  * npm package (see the `files` field).
  */
-import {copyFileSync, existsSync, mkdirSync, readdirSync, cpSync} from "node:fs"
+import {
+    copyFileSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    writeFileSync,
+    cpSync,
+} from "node:fs"
 import path from "node:path"
 import {createRequire} from "node:module"
 
@@ -47,13 +55,6 @@ function resolvePolyfill(distDir) {
     )
 }
 
-function copyFile(from, to) {
-    assertExists(from)
-    mkdirSync(path.dirname(to), {recursive: true})
-    copyFileSync(from, to)
-    console.log(`synced ${to}`)
-}
-
 function copyDir(from, to) {
     assertExists(from)
     cpSync(from, to, {recursive: true, force: true})
@@ -65,7 +66,24 @@ const pagesToPdf = packageDir("pages-to-pdf")
 
 // Vendored under its historic name: staticUrl("paged/paged.polyfill.js") is
 // part of this package's contract with the apps serving static-libs/.
-copyFile(
+//
+// The bundle ends in a `//# sourceMappingURL=paginate.polyfill.js.map`
+// comment, but the map is not vendored. Django's
+// CompressedManifestStaticFilesStorage follows those comments when it runs
+// collectstatic and aborts the whole collection on the missing file, so the
+// comment is dropped here.
+function copyPolyfill(from, to) {
+    assertExists(from)
+    mkdirSync(path.dirname(to), {recursive: true})
+    const code = readFileSync(from, "utf8")
+    writeFileSync(
+        to,
+        code.replace(/^\s*\/\/#\s*sourceMappingURL=.*\n?/gm, "")
+    )
+    console.log(`synced ${to} (sourceMappingURL comment removed)`)
+}
+
+copyPolyfill(
     resolvePolyfill(path.join(pagedDist, "dist")),
     path.join("static-libs", "paged", "paged.polyfill.js")
 )
