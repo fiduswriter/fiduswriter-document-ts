@@ -37,8 +37,8 @@ importers:
         specifier: ^5.11.2
         version: 5.11.2
       fwtoolkit:
-        specifier: ^1.0.11
-        version: 1.0.11(prosemirror-commands@1.7.2)(prosemirror-gapcursor@1.4.1)(prosemirror-history@1.5.1)(prosemirror-keymap@1.2.3)(prosemirror-model@1.25.12)(prosemirror-state@1.4.4)(prosemirror-view@1.42.6)
+        specifier: file:../fwtoolkit
+        version: file:../fwtoolkit(prosemirror-commands@1.7.2)(prosemirror-gapcursor@1.4.1)(prosemirror-history@1.5.1)(prosemirror-keymap@1.2.3)(prosemirror-model@1.25.12)(prosemirror-state@1.4.4)(prosemirror-view@1.42.6)
       jszip:
         specifier: ^3.10.2
         version: 3.10.2
@@ -58,11 +58,11 @@ importers:
         specifier: ^2.1.1
         version: 2.1.1
       pages-to-pdf:
-        specifier: ^0.4.1
-        version: 0.4.1
+        specifier: file:../../pagination/pages-to-pdf
+        version: file:../../pagination/pages-to-pdf
       paginate-for-print:
-        specifier: ^1.1.3
-        version: 1.1.3(@pdfme/pdf-lib@6.2.4)
+        specifier: file:../../pagination/paginate-for-print
+        version: file:../../pagination/paginate-for-print(@pdfme/pdf-lib@6.2.4)
       prettier:
         specifier: ^3.9.10
         version: 3.9.10
@@ -1824,8 +1824,8 @@ packages:
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
 
-  fwtoolkit@1.0.11:
-    resolution: {integrity: sha512-g+BWHQ0i0ACh9dDJJvyNYkGLwDkZARzVAq1AdP/4wu9Ij7LKjkExDWa3JL3o8m/SAYKkvEBTpsGt5KS90Ld5Cw==}
+  fwtoolkit@file:../fwtoolkit:
+    resolution: {directory: ../fwtoolkit, type: directory}
     peerDependencies:
       prosemirror-commands: ^1.7.0
       prosemirror-gapcursor: ^1.4.1
@@ -2285,8 +2285,11 @@ packages:
   pages-to-pdf@0.4.1:
     resolution: {integrity: sha512-Y91uRab9lJNzw9M89QPzX6pd/ITG9MGSMx7RCA9cY7l3SM3oh5Tj9i8XTrIBxUyffiHFWVcsz+W6MotuwMwqBA==}
 
-  paginate-for-print@1.1.3:
-    resolution: {integrity: sha512-7t8M9v4KtisLIW0860f11A0VgdVByli45qcdey8ckFmZA2W/wwVKRcrVRQobWBpX2YoQoesEIf0x0gy21ja9yQ==}
+  pages-to-pdf@file:../../pagination/pages-to-pdf:
+    resolution: {directory: ../../pagination/pages-to-pdf, type: directory}
+
+  paginate-for-print@file:../../pagination/paginate-for-print:
+    resolution: {directory: ../../pagination/paginate-for-print, type: directory}
 
   pako@0.2.9:
     resolution: {integrity: sha512-NUcwaKxUxWrZLpDG+z/xZaCgQITkA/Dv4V/T6bw7VON6l1Xz/VnrBqrYjZQ12TamKHzITTfOEIYUj48y2KXImA==}
@@ -4328,7 +4331,7 @@ snapshots:
   fsevents@2.3.3:
     optional: true
 
-  fwtoolkit@1.0.11(prosemirror-commands@1.7.2)(prosemirror-gapcursor@1.4.1)(prosemirror-history@1.5.1)(prosemirror-keymap@1.2.3)(prosemirror-model@1.25.12)(prosemirror-state@1.4.4)(prosemirror-view@1.42.6):
+  fwtoolkit@file:../fwtoolkit(prosemirror-commands@1.7.2)(prosemirror-gapcursor@1.4.1)(prosemirror-history@1.5.1)(prosemirror-keymap@1.2.3)(prosemirror-model@1.25.12)(prosemirror-state@1.4.4)(prosemirror-view@1.42.6):
     dependencies:
       diff-dom: 5.2.1
       jszip: 3.10.2
@@ -4949,7 +4952,15 @@ snapshots:
       fontkit: 2.0.4
       svg4pdf-lib: 0.1.2(@pdfme/pdf-lib@6.2.4)
 
-  paginate-for-print@1.1.3(@pdfme/pdf-lib@6.2.4):
+  pages-to-pdf@file:../../pagination/pages-to-pdf:
+    dependencies:
+      '@mathjax/src': 4.1.3
+      '@pdfme/pdf-lib': 6.2.4
+      fonteditor-core: 2.6.3
+      fontkit: 2.0.4
+      svg4pdf-lib: 0.1.2(@pdfme/pdf-lib@6.2.4)
+
+  paginate-for-print@file:../../pagination/paginate-for-print(@pdfme/pdf-lib@6.2.4):
     dependencies:
       '@babel/runtime': 7.29.10
       '@chenglou/pretext': 0.0.8
