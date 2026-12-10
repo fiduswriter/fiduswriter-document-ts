@@ -39,7 +39,7 @@ export class AddButton {
         const nodeTitle = (node.attrs as {item_title: string}).item_title
         this.dom.insertAdjacentHTML(
             "beforeend",
-            `<button class="fw-button fw-light">${gettext("Add")} ${nodeTitle.toLowerCase()}...</button>`
+            `<button class="fw-button fw-green">${gettext("Add")} ${nodeTitle.toLowerCase()}</button>`
         )
         this.button = this.dom.lastElementChild as HTMLElement
         this.button.addEventListener("click", event =>
