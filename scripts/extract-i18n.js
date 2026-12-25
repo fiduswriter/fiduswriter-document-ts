@@ -36,7 +36,7 @@ if (!djangoLocalePath) {
     process.exit(1)
 }
 
-const GETTEXT_RE = /gettext\s*\(\s*["']([^"']+)["']\s*\)/g
+const GETTEXT_RE = /gettext\s*\(\s*(["'])((?:\\[\s\S]|(?!\1)[\s\S])*)\1\s*,?\s*\)/g
 
 const msgids = new Set()
 
@@ -59,7 +59,7 @@ function scanDir(dir) {
             const content = readFileSync(full, "utf8")
             let match
             while ((match = GETTEXT_RE.exec(content)) !== null) {
-                msgids.add(match[1])
+                msgids.add(match[2].replace(/\\(["'])/g, "$1"))
             }
         }
     }
