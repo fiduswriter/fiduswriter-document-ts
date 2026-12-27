@@ -4,10 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Language: ru\n"
 "Content-Type: text/plain; charset=UTF-8\n"
+"Language: ru\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-
 msgid "Abstract"
 msgstr "Абстрактный"
 
@@ -326,13 +325,14 @@ msgstr "Тагальский"
 msgid "Tamil"
 msgstr "тамильский"
 
+msgid "The document could not be imported."
+msgstr ""
+
 msgid "The uploaded file does not appear to be a Fidus Writer file."
 msgstr "Загруженный файл не является файлом Fidus Writer."
 
-msgid ""
-"The uploaded file does not appear to be of the version used on this server: "
-msgstr ""
-"Загруженный файл не соответствует версии, используемой на этом сервере:"
+msgid "The uploaded file does not appear to be of the version used on this server: "
+msgstr "Загруженный файл не соответствует версии, используемой на этом сервере:"
 
 msgid "Translators"
 msgstr "Переводчики"
@@ -351,3 +351,4 @@ msgstr "Без названия"
 
 msgid "Uploading snapshot..."
 msgstr "Загрузка снимка..."
+

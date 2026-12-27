@@ -4,10 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Language: sv\n"
 "Content-Type: text/plain; charset=UTF-8\n"
+"Language: sv\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-
 msgid "Abstract"
 msgstr "Abstrakt"
 
@@ -326,14 +325,14 @@ msgstr "Tagalog"
 msgid "Tamil"
 msgstr "Tamil"
 
+msgid "The document could not be imported."
+msgstr ""
+
 msgid "The uploaded file does not appear to be a Fidus Writer file."
 msgstr "Den uppladdade filen verkar inte vara en Fidus Writer-fil."
 
-msgid ""
-"The uploaded file does not appear to be of the version used on this server: "
-msgstr ""
-"Den uppladdade filen verkar inte vara av den version som används på denna "
-"server:"
+msgid "The uploaded file does not appear to be of the version used on this server: "
+msgstr "Den uppladdade filen verkar inte vara av den version som används på denna server:"
 
 msgid "Translators"
 msgstr "Översättare"
@@ -352,3 +351,4 @@ msgstr "Namnlös"
 
 msgid "Uploading snapshot..."
 msgstr "Laddar upp ögonblicksbild..."
+

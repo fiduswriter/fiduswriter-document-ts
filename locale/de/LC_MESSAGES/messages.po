@@ -4,10 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Language: de\n"
 "Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-
 msgid "Abstract"
 msgstr "Zusammenfassung"
 
@@ -69,9 +68,7 @@ msgid "Copy of"
 msgstr "Kopie von"
 
 msgid "Could not create document. You may have reached your document limit."
-msgstr ""
-"Dokument konnte nicht erstellt werden. Möglicherweise haben Sie Ihr "
-"Dokumentenlimit erreicht."
+msgstr "Dokument konnte nicht erstellt werden. Möglicherweise haben Sie Ihr Dokumentenlimit erreicht."
 
 msgid "Creating copy..."
 msgstr "Kopie erstellen..."
@@ -328,14 +325,14 @@ msgstr "Tagalog"
 msgid "Tamil"
 msgstr "Tamil"
 
+msgid "The document could not be imported."
+msgstr ""
+
 msgid "The uploaded file does not appear to be a Fidus Writer file."
 msgstr "Die hochgeladene Datei scheint keine Fidus Writer-Datei zu sein."
 
-msgid ""
-"The uploaded file does not appear to be of the version used on this server: "
-msgstr ""
-"Die hochgeladene Datei scheint nicht von der auf diesem Server verwendeten "
-"Version zu sein: "
+msgid "The uploaded file does not appear to be of the version used on this server: "
+msgstr "Die hochgeladene Datei scheint nicht von der auf diesem Server verwendeten Version zu sein: "
 
 msgid "Translators"
 msgstr "Übersetzer"
@@ -354,3 +351,4 @@ msgstr "Ohne Titel"
 
 msgid "Uploading snapshot..."
 msgstr "Snapshot wird hochgeladen..."
+

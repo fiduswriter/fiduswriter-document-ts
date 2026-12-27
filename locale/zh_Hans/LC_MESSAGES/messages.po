@@ -4,10 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Language: zh_Hans\n"
 "Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-
 msgid "Abstract"
 msgstr "抽象的"
 
@@ -326,11 +325,13 @@ msgstr "他加禄语"
 msgid "Tamil"
 msgstr "泰米尔语"
 
+msgid "The document could not be imported."
+msgstr ""
+
 msgid "The uploaded file does not appear to be a Fidus Writer file."
 msgstr "上传的文件似乎不是 Fidus Writer 文件。"
 
-msgid ""
-"The uploaded file does not appear to be of the version used on this server: "
+msgid "The uploaded file does not appear to be of the version used on this server: "
 msgstr "上传的文件似乎不是该服务器上使用的版本："
 
 msgid "Translators"
@@ -350,3 +351,4 @@ msgstr "无题"
 
 msgid "Uploading snapshot..."
 msgstr "正在上传快照..."
+

@@ -4,10 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Language: es\n"
 "Content-Type: text/plain; charset=UTF-8\n"
+"Language: es\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-
 msgid "Abstract"
 msgstr "Resumen"
 
@@ -69,9 +68,7 @@ msgid "Copy of"
 msgstr "Copia de"
 
 msgid "Could not create document. You may have reached your document limit."
-msgstr ""
-"No se pudo crear el documento. Es posible que haya alcanzado su límite de "
-"documentos."
+msgstr "No se pudo crear el documento. Es posible que haya alcanzado su límite de documentos."
 
 msgid "Creating copy..."
 msgstr "Creando copia..."
@@ -269,8 +266,7 @@ msgid "Preparing Typst files..."
 msgstr "Preparando archivos Typst..."
 
 msgid "Print view ready. Opening print dialog..."
-msgstr ""
-"Vista de impresión lista. Abriendo el cuadro de diálogo de impresión..."
+msgstr "Vista de impresión lista. Abriendo el cuadro de diálogo de impresión..."
 
 msgid "Printing complete."
 msgstr "Impresión completa."
@@ -329,13 +325,14 @@ msgstr "Tagalo"
 msgid "Tamil"
 msgstr "Tamil"
 
+msgid "The document could not be imported."
+msgstr ""
+
 msgid "The uploaded file does not appear to be a Fidus Writer file."
 msgstr "El archivo cargado no parece ser un archivo de Fidus Writer."
 
-msgid ""
-"The uploaded file does not appear to be of the version used on this server: "
-msgstr ""
-"El archivo cargado no parece ser de la versión utilizada en este servidor: "
+msgid "The uploaded file does not appear to be of the version used on this server: "
+msgstr "El archivo cargado no parece ser de la versión utilizada en este servidor: "
 
 msgid "Translators"
 msgstr "Traductores"
@@ -354,3 +351,4 @@ msgstr "Sin título"
 
 msgid "Uploading snapshot..."
 msgstr "Subiendo instantánea..."
+

@@ -4,10 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Language: nl\n"
 "Content-Type: text/plain; charset=UTF-8\n"
+"Language: nl\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-
 msgid "Abstract"
 msgstr "Abstract"
 
@@ -326,14 +325,14 @@ msgstr "Tagalog"
 msgid "Tamil"
 msgstr "Tamil"
 
+msgid "The document could not be imported."
+msgstr ""
+
 msgid "The uploaded file does not appear to be a Fidus Writer file."
 msgstr "Het geüploade bestand lijkt geen Fidus Writer-bestand te zijn."
 
-msgid ""
-"The uploaded file does not appear to be of the version used on this server: "
-msgstr ""
-"Het geüploade bestand lijkt niet de versie te zijn die op deze server wordt "
-"gebruikt:"
+msgid "The uploaded file does not appear to be of the version used on this server: "
+msgstr "Het geüploade bestand lijkt niet de versie te zijn die op deze server wordt gebruikt:"
 
 msgid "Translators"
 msgstr "Vertalers"
@@ -352,3 +351,4 @@ msgstr "Zonder titel"
 
 msgid "Uploading snapshot..."
 msgstr "Momentopname uploaden..."
+

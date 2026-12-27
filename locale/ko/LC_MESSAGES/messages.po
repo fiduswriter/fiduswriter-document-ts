@@ -4,10 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Language: ko\n"
 "Content-Type: text/plain; charset=UTF-8\n"
+"Language: ko\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-
 msgid "Abstract"
 msgstr "초록"
 
@@ -326,11 +325,13 @@ msgstr "타갈로그어"
 msgid "Tamil"
 msgstr "타밀 사람"
 
+msgid "The document could not be imported."
+msgstr ""
+
 msgid "The uploaded file does not appear to be a Fidus Writer file."
 msgstr "업로드된 파일이 Fidus Writer 파일이 아닌 것 같습니다."
 
-msgid ""
-"The uploaded file does not appear to be of the version used on this server: "
+msgid "The uploaded file does not appear to be of the version used on this server: "
 msgstr "업로드된 파일이 이 서버에서 사용되는 버전이 아닌 것 같습니다."
 
 msgid "Translators"
@@ -350,3 +351,4 @@ msgstr "제목 없음"
 
 msgid "Uploading snapshot..."
 msgstr "스냅샷 업로드 중..."
+

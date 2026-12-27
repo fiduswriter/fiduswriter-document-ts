@@ -87,7 +87,9 @@ export class FidusFileImporter {
 
     init(): Promise<this> {
         if (!this.check) {
-            return this.initZipFileRead()
+            return this.initZipFileRead().catch(error =>
+                this.handleImportError(error)
+            )
         }
         return new Promise(resolve => {
             const reader = new FileReader()
@@ -99,17 +101,9 @@ export class FidusFileImporter {
                 ) {
                     this.initZipFileRead()
                         .then(() => resolve(this))
-                        .catch(() => {
-                            // A structurally broken zip (loadAsync rejects)
-                            // must still settle the import — otherwise the
-                            // caller waits forever.
-                            if (!this.statusText) {
-                                this.statusText = gettext(
-                                    "The uploaded file does not appear to be a Fidus Writer file."
-                                )
-                            }
-                            resolve(this)
-                        })
+                        .catch(error =>
+                            resolve(this.handleImportError(error))
+                        )
                 } else {
                     this.statusText = gettext(
                         "The uploaded file does not appear to be a Fidus Writer file."
@@ -119,6 +113,23 @@ export class FidusFileImporter {
             }
             reader.readAsText(this.file)
         })
+    }
+
+    handleImportError(error: unknown): this {
+        // Container-level problems (broken zip, corrupt entries) set
+        // statusText inside initZipFileRead and resolve, so a rejection here
+        // means the import pipeline failed downstream — for example because
+        // the backend rejected a request (a reverse proxy returning 413 for
+        // an oversized upload, a server error, or a network failure). The
+        // import must still settle — otherwise the caller waits forever —
+        // but it must not be reported as a file format problem.
+        console.error("Fidus import failed:", error)
+        if (!this.statusText) {
+            this.statusText = gettext(
+                "The document could not be imported."
+            )
+        }
+        return this
     }
 
     initZipFileRead(): Promise<this> {

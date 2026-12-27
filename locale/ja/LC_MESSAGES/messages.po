@@ -4,10 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Language: ja\n"
 "Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-
 msgid "Abstract"
 msgstr "概要"
 
@@ -326,11 +325,13 @@ msgstr "タガログ語"
 msgid "Tamil"
 msgstr "タミル語"
 
+msgid "The document could not be imported."
+msgstr ""
+
 msgid "The uploaded file does not appear to be a Fidus Writer file."
 msgstr "アップロードされたファイルは Fidus Writer ファイルではないようです。"
 
-msgid ""
-"The uploaded file does not appear to be of the version used on this server: "
+msgid "The uploaded file does not appear to be of the version used on this server: "
 msgstr "アップロードされたファイルは、このサーバーで使用されているバージョンではないようです:"
 
 msgid "Translators"
@@ -350,3 +351,4 @@ msgstr "無題"
 
 msgid "Uploading snapshot..."
 msgstr "スナップショットをアップロードしています..."
+

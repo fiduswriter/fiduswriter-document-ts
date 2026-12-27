@@ -255,4 +255,32 @@ describe("native importer orchestration", () => {
         expect(result.doc.id).toBe(9)
         expect(backend.createDoc).toHaveBeenCalledTimes(1)
     })
+
+    it("reports a downstream backend failure as an import failure, not as a file-format problem", async () => {
+        // A reverse proxy answering 413 for the create request (or any other
+        // backend rejection) must not surface as "does not appear to be a
+        // Fidus Writer file" — the container itself is perfectly valid.
+        const zipper = new ZipFidus(fullDoc.id, fullDoc, {}, {}, [], false)
+        const blob = await zipper.init()
+        const arrayBuffer = await blob.arrayBuffer()
+
+        const backend = {
+            createDoc: jest
+                .fn()
+                .mockRejectedValue(new Error("413 Request Entity Too Large")),
+            saveImages: jest.fn().mockResolvedValue({}),
+            saveDocument: jest.fn().mockResolvedValue({added: 1, updated: 2})
+        }
+
+        const fileImporter = new FidusFileImporter(
+            arrayBuffer,
+            {id: 1, name: "Tester"},
+            "",
+            backend
+        )
+        const result = await fileImporter.init()
+        expect(result.ok).toBe(false)
+        expect(result.statusText).not.toContain("Fidus Writer file")
+        expect(result.statusText.length).toBeGreaterThan(0)
+    })
 })

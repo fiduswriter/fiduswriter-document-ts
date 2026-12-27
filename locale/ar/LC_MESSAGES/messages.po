@@ -4,10 +4,9 @@
 #
 msgid ""
 msgstr ""
-"Language: ar\n"
 "Content-Type: text/plain; charset=UTF-8\n"
+"Language: ar\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
-
 msgid "Abstract"
 msgstr "خلاصة"
 
@@ -326,13 +325,14 @@ msgstr "التاغالوغية"
 msgid "Tamil"
 msgstr "التاميل"
 
+msgid "The document could not be imported."
+msgstr ""
+
 msgid "The uploaded file does not appear to be a Fidus Writer file."
 msgstr "لا يبدو أن الملف الذي تم تحميله هو ملف Fidus Writer."
 
-msgid ""
-"The uploaded file does not appear to be of the version used on this server: "
-msgstr ""
-"لا يبدو أن الملف الذي تم تحميله هو من الإصدار المستخدم على هذا الخادم:"
+msgid "The uploaded file does not appear to be of the version used on this server: "
+msgstr "لا يبدو أن الملف الذي تم تحميله هو من الإصدار المستخدم على هذا الخادم:"
 
 msgid "Translators"
 msgstr "المترجمين"
@@ -351,3 +351,4 @@ msgstr "بدون عنوان"
 
 msgid "Uploading snapshot..."
 msgstr "جارٍ تحميل اللقطة..."
+
