@@ -18,7 +18,6 @@ import {
 } from "../chart_svg.js"
 import {
     isOdtBibliographyReferenceMark,
-    isOdtBibliographySection,
     isOdtCitationMark,
     parseOdtBibliographyMark,
     parseOdtReferenceMark
@@ -354,16 +353,18 @@ export class OdtConvert {
             family: attr(styleNode, "style:family"),
             name: attr(styleNode, "style:name"),
 
-            // Heading related
+            // Heading related: only standard heading style names (or an
+            // explicit outline level below). Arbitrary custom styles such as
+            // "M_Heading1", "APA Heading Center" or "Bibliography Title" are
+            // ordinary paragraph styles, not structural headings.
             isHeading:
                 attr(styleNode, "style:family") === "paragraph" &&
-                (attr(styleNode, "style:name")
-                    .toLowerCase()
-                    .includes("heading") ||
-                    attr(styleNode, "style:parent-style-name")
-                        ?.toLowerCase()
-                        .includes("heading")),
-            outlineLevel: attr(styleNode, "text:outline-level"),
+                /^heading(?:_20_|[\s_-])?\d*$/i.test(
+                    attr(styleNode, "style:name")
+                ),
+            outlineLevel:
+                attr(styleNode, "text:outline-level") ||
+                attr(styleNode, "style:default-outline-level"),
 
             // Text properties
             textProperties: {},
@@ -489,11 +490,28 @@ export class OdtConvert {
     }
 
     convertObject(node: XMLElement, attrs: Record<string, unknown>): FidusNode | null {
-        const mathEl = node.query("math")
+        // Embedded objects are stored as separate subdocuments
+        // (Object N/content.xml). Resolve the object directory first so both
+        // MathML formula objects and chart objects can be read from it.
+        const frame = node.closest("draw:frame")
+        const objectHref =
+            attr(node, "xlink:href") ||
+            (frame ? attr(frame, "xlink:href") : "")
+        const objectDir = objectHref.replace(/^\.\//, "").split("/")[0]
+        const objectXml = objectDir ? this.objects[objectDir] : ""
+        const objectDoc = objectXml ? xmlDOM(objectXml) : null
+
+        const mathEl =
+            node.query("math") ||
+            node.query("math:math") ||
+            objectDoc?.query("math") ||
+            objectDoc?.query("math:math")
         if (mathEl) {
             attrs = Object.assign(
                 {
-                    equation: MathMLToLaTeX.convert(mathEl.innerXML)
+                    equation: MathMLToLaTeX.convert(
+                        mathEl.parentElement ? mathEl.outerXML : mathEl.innerXML
+                    )
                 },
                 attrs
             )
@@ -505,14 +523,8 @@ export class OdtConvert {
         // Charts embedded as objects (draw:object xlink:href="./Object N"):
         // render a snapshot from the chart subdocument so the content is
         // not lost. Parity with the DOCX importer's chart snapshots.
-        const frame = node.closest("draw:frame")
-        const objectHref =
-            attr(node, "xlink:href") ||
-            (frame ? attr(frame, "xlink:href") : "")
-        const objectDir = objectHref.replace(/^\.\//, "").split("/")[0]
-        const objectXml = objectDir ? this.objects[objectDir] : ""
-        if (objectXml) {
-            const chartEl = xmlDOM(objectXml).query("chart:chart")
+        if (objectDoc) {
+            const chartEl = objectDoc.query("chart:chart")
             if (chartEl) {
                 const model = odfChartModel(chartEl)
                 if (model) {
@@ -1119,53 +1131,38 @@ export class OdtConvert {
         }
     }
 
-    isTitleStyle(style: StyleProperties): boolean {
-        // Check if style or its parent has characteristics of a title style.
-        // Walk the parent chain iteratively and stop at the first repeated
-        // parent name: ODT files (and mutated imports) can contain style
-        // reference cycles, which made the recursive version overflow the
-        // call stack.
+    isTitleStyle(style: StyleProperties | undefined): boolean {
+        // Check whether the style (or an ancestor) is explicitly a title
+        // style. Do not infer "title" from generic typography (bold, large
+        // font, centered, margins): LibreOffice writes such formatting onto
+        // ordinary body paragraphs in automatic styles, which previously
+        // turned them into headings.
         const visitedParents = new Set<string>()
-
-        while (style) {
-            // Check style name
-            if (style.title?.toLowerCase().includes("title")) {
-                return true
-            }
-
-            // Check text properties for title-like formatting
-            const textProps = style.textProperties
-            if (textProps) {
-                // Title usually has larger font size and/or bold weight
-                if ((textProps.fontSize ?? 0) > 14 || textProps.bold) {
-                    return true
-                }
-            }
-
-            // Check paragraph properties
-            const paraProps = style.paragraphProperties
-            if (paraProps) {
-                // Titles are often centered and have larger margins
+        let current = style
+        let currentName = current?.parentStyleName
+        while (current) {
+            const candidates = [current.title, current.name, currentName]
+            for (const candidate of candidates) {
                 if (
-                    paraProps.textAlign === "center" ||
-                    ((paraProps.marginTop ?? 0) > 0.5 && (paraProps.marginBottom ?? 0) > 0.5)
+                    candidate &&
+                    /^(?:title|<title>|doctitle|document[-_ ]?title|heading[-_ ]?title)$/i.test(
+                        candidate.trim()
+                    )
                 ) {
                     return true
                 }
             }
-
-            // Check parent style if exists, without following cycles
-            if (style.parentStyleName) {
-                if (visitedParents.has(style.parentStyleName)) {
+            if (current.parentStyleName) {
+                if (visitedParents.has(current.parentStyleName)) {
                     return false
                 }
-                visitedParents.add(style.parentStyleName)
-                style = this.styles[style.parentStyleName]
+                visitedParents.add(current.parentStyleName)
+                currentName = current.parentStyleName
+                current = this.styles[current.parentStyleName]
             } else {
                 return false
             }
         }
-
         return false
     }
 
@@ -1331,56 +1328,84 @@ export class OdtConvert {
     }
 
     isHeadingStyle(styleName: string): boolean {
-        // Walk the parent chain iteratively and stop at the first repeated
-        // name: ODT style reference cycles made the recursive version
-        // overflow the call stack.
+        // Only treat real heading semantics (style name / inheritance or an
+        // explicit outline level) as headings. Generic formatting such as a
+        // font family, bold text, large font or centered alignment is normal
+        // body styling in ODT automatic styles and must not become a heading.
         const visited = new Set<string>()
-        let style = styleName ? this.styles[styleName] : undefined
+        let currentName = styleName
+        let style = currentName ? this.styles[currentName] : undefined
 
-        while (styleName && style) {
-            if (visited.has(styleName)) {
+        while (currentName && style) {
+            if (visited.has(currentName)) {
                 return false
             }
-            visited.add(styleName)
+            visited.add(currentName)
 
-            // Check multiple indicators that this might be a heading style
-            const heading = Boolean(
-                // Direct heading indicators
+            if (
                 style.isHeading ||
-                styleName.toLowerCase().includes("heading") ||
-                styleName.toLowerCase().includes("title") ||
-                // Check outline level property
-                Boolean(style.outlineLevel) ||
-                // Check specific formatting that's typical for headings
-                (style.paragraphProperties &&
-                    // Larger margins than normal paragraphs
-                    ((style.paragraphProperties.marginTop ?? 0) > 0.3 ||
-                        (style.paragraphProperties.marginBottom ?? 0) > 0.3 ||
-                        // Different alignment
-                        style.paragraphProperties.textAlign === "center")) ||
-                // Check text properties typical for headings
-                (style.textProperties &&
-                    // Larger font size
-                    ((style.textProperties.fontSize ?? 0) > 12 ||
-                        // Bold text
-                        style.textProperties.bold ||
-                        // Different font family
-                        style.textProperties.fontFamily))
-            )
-            if (heading) {
+                /^heading(?:_20_|[\s_-])?\d*$/i.test(currentName) ||
+                /^heading(?:[\s_-])?\d*$/i.test(style.title || "")
+            ) {
                 return true
             }
+            if (style.outlineLevel) {
+                const level = parseInt(style.outlineLevel)
+                if (Number.isFinite(level) && level > 0) {
+                    return true
+                }
+            }
 
-            // Check if it's derived from a heading style
             if (style.parentStyleName) {
-                styleName = style.parentStyleName
-                style = this.styles[styleName]
+                currentName = style.parentStyleName
+                style = this.styles[currentName]
             } else {
                 return false
             }
         }
 
         return false
+    }
+
+    getHeadingLevelFromStyle(styleName: string): number | null {
+        const visited = new Set<string>()
+        let currentName = styleName
+        let style = currentName ? this.styles[currentName] : undefined
+        while (currentName && style) {
+            if (visited.has(currentName)) {
+                return null
+            }
+            visited.add(currentName)
+            const matches = [
+                style.title || "",
+                style.name || "",
+                currentName
+            ]
+            for (const candidate of matches) {
+                const match = candidate.match(
+                    /^heading(?:_20_|[_\s-])?(\d+)$/i
+                )
+                if (match) {
+                    const level = parseInt(match[1])
+                    if (Number.isFinite(level) && level > 0) {
+                        return level
+                    }
+                }
+            }
+            if (style.outlineLevel) {
+                const level = parseInt(style.outlineLevel)
+                if (Number.isFinite(level) && level > 0) {
+                    return level
+                }
+            }
+            if (style.parentStyleName) {
+                currentName = style.parentStyleName
+                style = this.styles[currentName]
+            } else {
+                return null
+            }
+        }
+        return null
     }
 
     convertContainer(container: XMLElement): FidusNode[] {
@@ -1403,28 +1428,31 @@ export class OdtConvert {
 
         switch (node.tagName) {
             case "text:p": {
-                const elementChildren = node.children.filter(
-                    (child): child is XMLElement =>
-                        typeof child !== "string" &&
-                        child.tagName !== "#text" &&
-                        Boolean(child.tagName)
-                )
-                const hasText = node.children.some(
-                    child =>
-                        (typeof child === "string" && child.trim()) ||
-                        (typeof child !== "string" &&
-                            child.tagName === "#text" &&
-                            Boolean(child.textContent.trim()))
-                )
-                if (
-                    !hasText &&
-                    elementChildren.length === 1 &&
-                    elementChildren[0].tagName === "draw:frame"
-                ) {
-                    // Paragraph consists of only one figure/object/text box.
-                    return this.convertFrame(elementChildren[0], attrs)
+                const visualElements = this.collectInlineVisuals(node)
+                if (!visualElements.length) {
+                    return this.convertParagraph(node, attrs)
                 }
-                return this.convertParagraph(node, attrs)
+                const visualBlocks: FidusNode[] = []
+                visualElements.forEach(visual => {
+                    const convertedVisual = this.convertVisualElement(visual, attrs)
+                    if (convertedVisual) {
+                        if (Array.isArray(convertedVisual)) {
+                            visualBlocks.push(...convertedVisual)
+                        } else {
+                            visualBlocks.push(convertedVisual)
+                        }
+                    }
+                })
+                const paragraph = this.convertParagraph(node, attrs)
+                const result: FidusNode[] = []
+                if (this.hasMeaningfulFidusNodes(paragraph.content || [])) {
+                    result.push(paragraph)
+                }
+                result.push(...visualBlocks)
+                if (!result.length) {
+                    return null
+                }
+                return result.length === 1 ? result[0] : result
             }
             case "text:h":
                 return this.convertHeading(node, attrs)
@@ -1434,9 +1462,21 @@ export class OdtConvert {
                 return this.convertFrame(node, attrs)
             case "draw:object":
                 return this.convertObject(node, attrs)
+            case "text:span":
+            case "text:list-item": {
+                const blocks = this.convertContainer(node)
+                if (blocks.length) {
+                    return blocks
+                }
+                const inline = this.convertNodeChildren(node)
+                return this.hasMeaningfulFidusNodes(inline)
+                    ? {type: "paragraph", content: inline}
+                    : null
+            }
             case "table:table":
                 return this.convertTable(node, attrs)
             case "text:sequence-decls":
+            case "text:user-field-decls":
             case "office:forms":
             case "text:tracked-changes":
                 return null
@@ -1444,20 +1484,116 @@ export class OdtConvert {
                 // LibreOffice native bibliography — rendered output only,
                 // skip entirely in favour of Fidus Writer's own system.
                 return null
-            case "text:section": {
-                // Skip bibliography sections inserted by citation managers
-                // (Zotero: name contains "ZOTERO_BIBL"/"CSL_BIBLIOGRAPHY",
-                //  JabRef: name is "JR_bib" / "JR_BIB").
-                const sectionName = attr(node, "text:name") || ""
-                if (isOdtBibliographySection(sectionName)) {
-                    return null
-                }
-                // Other named sections are not bibliographies — fall through
-                // to default handling (treat children as block content).
+            case "text:section":
+                // Preserve rendered bibliography/reference sections too:
+                // structured citation metadata may not contain every rendered
+                // entry (same policy as DOCX bibliography fields).
                 return this.convertContainer(node)
-            }
             default:
                 console.warn(`Unsupported block node: ${node.tagName}`)
+                return null
+        }
+    }
+
+    hasMeaningfulFidusNodes(nodes: FidusNode[]): boolean {
+        return nodes.some(node => {
+            if (node.type === "text") {
+                return Boolean((node.text || "").trim())
+            }
+            return true
+        })
+    }
+
+    collectInlineVisuals(node: XMLElement): XMLElement[] {
+        const visualTags = new Set([
+            "draw:frame",
+            "draw:custom-shape",
+            "draw:g",
+            "draw:rect",
+            "draw:line",
+            "draw:a",
+            "draw:object"
+        ])
+        const skipTags = new Set(["text:note", "office:annotation", "draw:text-box"])
+        const result: XMLElement[] = []
+        const visit = (parent: XMLElement) => {
+            for (const child of parent.children) {
+                if (!isElement(child)) continue
+                if (child.tagName && visualTags.has(child.tagName)) {
+                    result.push(child)
+                    continue
+                }
+                if (child.tagName && skipTags.has(child.tagName)) {
+                    continue
+                }
+                visit(child)
+            }
+        }
+        visit(node)
+        return result
+    }
+
+    convertVisualElement(
+        node: XMLElement,
+        attrs: Record<string, unknown>
+    ): ConvertResult {
+        switch (node.tagName) {
+            case "draw:frame":
+                return this.convertFrame(node, attrs)
+            case "draw:object":
+                return this.convertObject(node, attrs)
+            case "draw:custom-shape":
+            case "draw:g":
+            case "draw:rect":
+            case "draw:line":
+            case "draw:a": {
+                const blocks: FidusNode[] = []
+                const collect = (parent: XMLElement) => {
+                    for (const child of parent.children) {
+                        if (!isElement(child)) continue
+                        if (
+                            child.tagName === "text:p" ||
+                            child.tagName === "text:h" ||
+                            child.tagName === "text:list" ||
+                            child.tagName === "table:table"
+                        ) {
+                            const block = this.convertBlockNode(child)
+                            if (block) {
+                                const blockNodes = Array.isArray(block) ? block : [block]
+                                blockNodes.forEach(item => {
+                                    if (
+                                        item.type === "paragraph" &&
+                                        !this.hasMeaningfulFidusNodes(item.content || [])
+                                    ) {
+                                        return
+                                    }
+                                    blocks.push(item)
+                                })
+                            }
+                        } else if (child.tagName === "draw:text-box") {
+                            blocks.push(...this.convertContainer(child))
+                        } else if (child.tagName === "draw:image") {
+                            const image = this.convertImage(child, attrs)
+                            if (image) blocks.push(image)
+                        } else if (
+                            child.tagName === "draw:frame" ||
+                            child.tagName === "draw:custom-shape" ||
+                            child.tagName === "draw:g" ||
+                            child.tagName === "draw:rect" ||
+                            child.tagName === "draw:line" ||
+                            child.tagName === "draw:a"
+                        ) {
+                            const nested = this.convertVisualElement(child, attrs)
+                            if (nested) {
+                                blocks.push(...(Array.isArray(nested) ? nested : [nested]))
+                            }
+                        }
+                    }
+                }
+                collect(node)
+                return blocks.length ? blocks : null
+            }
+            default:
                 return null
         }
     }
@@ -1485,21 +1621,6 @@ export class OdtConvert {
             }
         }
 
-        // Check if this paragraph is title-like
-        if (this.isTitleStyle(style)) {
-            attrs = Object.assign(
-                {
-                    id: randomHeadingId()
-                },
-                attrs
-            )
-            return {
-                type: "heading1",
-                attrs,
-                content: this.convertNodeChildren(node)
-            }
-        }
-
         if (this.isHeadingStyle(styleName)) {
             return this.convertHeading(node, attrs)
         }
@@ -1512,8 +1633,12 @@ export class OdtConvert {
     }
 
     convertHeading(node: XMLElement, attrs: Record<string, unknown> = {}) {
-        const level =
-            parseInt(attr(node, "text:outline-level") || "1") || 1
+        let level = parseInt(attr(node, "text:outline-level"))
+        if (!Number.isFinite(level) || level <= 0) {
+            const styleName = attr(node, "text:style-name")
+            level = this.getHeadingLevelFromStyle(styleName) || 1
+        }
+        level = Math.min(6, Math.max(1, level))
 
         // Check for bookmark
         let id = null
@@ -1532,7 +1657,10 @@ export class OdtConvert {
         )
         return {
             type: `heading${level}`,
-            attrs,
+            attrs: {
+                ...attrs,
+                level
+            },
             content: this.convertNodeChildren(node)
         }
     }
@@ -1605,6 +1733,31 @@ export class OdtConvert {
                         )
                     case "text:s": // space
                         return this.convertText(" ", currentStyleMarks)
+                    case "text:tab":
+                        return this.convertText("\t", currentStyleMarks)
+                    case "text:line-break":
+                        return {type: "hard_break"}
+                    case "text:bookmark":
+                    case "text:bookmark-start":
+                    case "text:bookmark-end":
+                    case "field:fieldmark-start":
+                    case "field:fieldmark-separator":
+                    case "field:fieldmark-end":
+                    case "draw:frame":
+                    case "draw:custom-shape":
+                    case "draw:g":
+                    case "draw:rect":
+                    case "draw:line":
+                    case "draw:a":
+                    case "draw:object":
+                        // Anchors/field boundaries and visual blocks are
+                        // handled at block level or have no inline node.
+                        return null
+                    case "loext:content-control":
+                        return this.convertNodeChildren(child, currentStyleMarks)
+                    case "text:p":
+                    case "text:list-item":
+                        return this.convertNodeChildren(child, currentStyleMarks)
                     case "text:span": {
                         return this.convertSpan(child, currentStyleMarks)
                     }
@@ -1659,7 +1812,8 @@ export class OdtConvert {
                     case "text:subject":
                     case "text:keywords":
                     case "text:editing-duration":
-                    case "text:sheet-name": {
+                    case "text:sheet-name":
+                    case "text:sequence": {
                         // Document metadata/page fields: keep the displayed
                         // text so no content is lost (same fallback as
                         // unsupported DOCX fields).

@@ -83,8 +83,8 @@ export class DocxImporter {
 
                 return docx.init().then(convertedDoc => {
                     const title =
-                        (convertedDoc.content as FidusNode).content?.[0].content?.[0]
-                            .text || "Untitled"
+                        (convertedDoc.content as FidusNode).content?.[0]?.content?.[0]
+                            ?.text || "Untitled"
                     const nativeImporter = new NativeImporter(
                         {
                             content: convertedDoc.content,

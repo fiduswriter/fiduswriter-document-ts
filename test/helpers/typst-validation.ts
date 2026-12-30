@@ -10,8 +10,9 @@
  */
 import {execFileSync} from "node:child_process"
 import {existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from "node:fs"
-import {homedir, tmpdir} from "node:os"
+import {homedir} from "node:os"
 import {dirname, join} from "node:path"
+import {fileURLToPath} from "node:url"
 import {deflateSync} from "node:zlib"
 
 let typstPath: string | false | undefined
@@ -93,7 +94,17 @@ export function expectCompilesWithTypst(
                 "Typst exporter tests."
         )
     }
-    const workDir = mkdtempSync(join(tmpdir(), "fidus-typst-export-"))
+    // Keep temporary compilations inside the repository tree: /tmp may be a
+    // small tmpfs with per-user quota limits in dev/CI containers.
+    const cacheRoot = join(
+        dirname(fileURLToPath(import.meta.url)),
+        "..",
+        "..",
+        "node_modules",
+        ".cache"
+    )
+    mkdirSync(cacheRoot, {recursive: true})
+    const workDir = mkdtempSync(join(cacheRoot, "typst-export-"))
     try {
         writeFileSync(join(workDir, "document.typ"), typst)
         if (bibliography !== undefined) {
@@ -111,10 +122,12 @@ export function expectCompilesWithTypst(
             {cwd: workDir, stdio: ["pipe", "pipe", "pipe"]}
         )
     } catch (error) {
-        const failure = error as {stderr?: Buffer}
+        const failure = error as {stderr?: Buffer; message?: string}
         const detail = failure.stderr?.toString().trim()
         throw new Error(
-            `Exported Typst fails to compile:\n${detail || "unknown typst failure"}`
+            `Exported Typst fails to compile:\n${
+                detail || failure.message || "unknown typst failure"
+            }`
         )
     } finally {
         rmSync(workDir, {recursive: true, force: true})

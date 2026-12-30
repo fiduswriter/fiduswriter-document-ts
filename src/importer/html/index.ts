@@ -109,7 +109,7 @@ export class HtmlImporter {
         }
 
         const title =
-            (convertedDoc.content as FidusNode).content?.[0].content
+            (convertedDoc.content as FidusNode).content?.[0]?.content
                 ?.map(inline => inline.text || "")
                 .join("")
                 .trim() || "Untitled"

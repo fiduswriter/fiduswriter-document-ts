@@ -41,6 +41,12 @@ export class GetImages {
             return
         }
         const imageEntry = this.imageEntries[this.counter]
+        if (imageEntry.file) {
+            // Snapshot/generated images already carry their bytes.
+            this.counter++
+            await this.getImageZipEntry()
+            return
+        }
         const f = (this.entries as ZipEntry[]).find(
             e => e.filename === imageEntry.image
         )
@@ -66,6 +72,11 @@ export class GetImages {
             return
         }
         const imageEntry = this.imageEntries[this.counter]
+        if (imageEntry.file) {
+            this.counter++
+            await this.getImageUrlEntry()
+            return
+        }
         const entry = (this.entries as UrlEntry[]).find(
             e =>
                 e.filename ===

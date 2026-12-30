@@ -77,6 +77,11 @@ jest.unstable_mockModule("fwtoolkit", () => ({
     longFilePath: (path, filename) => `${path}${filename}`
 }))
 
+// Exercise the real BiblioJSON citation parser rather than the exporter test mock.
+jest.unstable_mockModule("bibliojson", async () => {
+    return await import("../../node_modules/bibliojson/lib/index.js")
+})
+
 const {DocxConvert} = await import("../../src/importer/docx/convert.js")
 const {DOCXExporter} = await import("../../src/exporter/docx/index.js")
 
@@ -288,6 +293,152 @@ describe("DOCX importer integration", () => {
     })
 })
 
+describe("DOCX importer regression fixes", () => {
+    const flatten = (node, result = []) => {
+        result.push(node)
+        if (node.content) {
+            node.content.forEach(child => flatten(child, result))
+        }
+        return result
+    }
+    const XXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+  <w:body>
+    <w:p><w:pPr><w:pStyle w:val="Rubrik1"/></w:pPr><w:r><w:t>Localized heading</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading8"/></w:pPr><w:r><w:t>Deep heading</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="ReportStyle"/></w:pPr><w:r><w:t>Based heading</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Before </w:t><w:tab/><w:t>after</w:t><w:br/><w:t>end 0.0 18.20</w:t></w:r>
+      <w:smartTag w:uri="x" w:element="place"><w:r><w:t>smart text</w:t></w:r></w:smartTag>
+    </w:p>
+    <w:p>
+      <w:r><w:t>Figure intro </w:t></w:r>
+      <w:r><w:drawing><wp:inline><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr/><pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>
+    </w:p>
+  </w:body>
+</w:document>`
+    const XSTYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="Rubrik1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading8"><w:name w:val="heading 8"/></w:style>
+  <w:style w:type="paragraph" w:styleId="ReportStyle"><w:name w:val="Report Style"/><w:basedOn w:val="Rubrik1"/></w:style>
+</w:styles>`
+    const XRELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+</Relationships>`
+
+    it("recognizes localized/based-on heading styles and clamps levels", async () => {
+        const zip = new JSZip()
+        zip.file("word/document.xml", XXML)
+        zip.file("word/styles.xml", XSTYLES)
+        zip.file("word/_rels/document.xml.rels", XRELS)
+        zip.file("word/media/image1.png", new Uint8Array([137, 80, 78, 71]))
+        const importer = new DocxConvert(zip, "heading-test", MINIMAL_TEMPLATE, {})
+        const imported = await importer.init()
+        const nodes = flatten(imported.content)
+        const title = nodes.find(node => node.type === "title")
+        expect(title.content?.[0]?.text).toBe("Localized heading")
+        const headings = nodes.filter(node => node.type?.startsWith("heading"))
+        const types = headings.map(node => node.type)
+        expect(types.filter(type => type === "heading1").length).toBe(1)
+        expect(types).toContain("heading6")
+        expect(types).not.toContain("heading0")
+        expect(types).not.toContain("heading8")
+    })
+
+    it("keeps all text in a run and unwraps smartTag", async () => {
+        const zip = new JSZip()
+        zip.file("word/document.xml", XXML)
+        zip.file("word/styles.xml", XSTYLES)
+        zip.file("word/_rels/document.xml.rels", XRELS)
+        zip.file("word/media/image1.png", new Uint8Array([137, 80, 78, 71]))
+        const importer = new DocxConvert(zip, "run-test", MINIMAL_TEMPLATE, {})
+        const imported = await importer.init()
+        const nodes = flatten(imported.content)
+        const texts = nodes.filter(node => node.type === "text").map(node => node.text)
+        expect(texts.join("")).toContain("Before ")
+        expect(texts.join("")).toContain("\tafter")
+        expect(texts.join("")).toContain("end 0.0 18.20")
+        expect(texts.join("")).toContain("smart text")
+        expect(nodes.some(node => node.type === "hard_break")).toBe(true)
+    })
+
+    it("keeps paragraph text alongside an anchored image", async () => {
+        const zip = new JSZip()
+        zip.file("word/document.xml", XXML)
+        zip.file("word/styles.xml", XSTYLES)
+        zip.file("word/_rels/document.xml.rels", XRELS)
+        zip.file("word/media/image1.png", new Uint8Array([137, 80, 78, 71]))
+        const importer = new DocxConvert(zip, "drawing-test", MINIMAL_TEMPLATE, {})
+        const imported = await importer.init()
+        const nodes = flatten(imported.content)
+        const texts = nodes.filter(node => node.type === "text").map(node => node.text)
+        expect(texts.join("")).toContain("Figure intro")
+        expect(nodes.filter(node => node.type === "figure").length).toBe(1)
+        expect(nodes.filter(node => node.type === "image").length).toBe(1)
+    })
+
+    it("imports a document whose title paragraph is empty without crashing", async () => {
+        const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+  <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr></w:p>
+  <w:p><w:r><w:t>Body text</w:t></w:r></w:p>
+</w:body></w:document>`
+        const zip = new JSZip()
+        zip.file("word/document.xml", xml)
+        zip.file("word/styles.xml", STYLES_XML)
+        const bytes = await zip.generateAsync({type: "uint8array"})
+        const {DocxImporter} = await import("../../src/importer/docx/index.js")
+        const backend = {
+            createDoc: async () => ({id: 1, path: ""}),
+            saveImages: async () => ({}),
+            saveDocument: async () => ({added: 1, updated: 1})
+        }
+        const importer = new DocxImporter(
+            new Blob([bytes]),
+            {id: 1, name: "Test", username: "test"},
+            "",
+            "title-regression",
+            {getTemplate: async () => MINIMAL_TEMPLATE, nativeBackend: backend}
+        )
+        const output = await importer.init()
+        expect(output.ok).toBe(true)
+        expect(output.doc?.title).toBe("Untitled")
+    })
+
+    it("preserves the visible text of an EndNote bibliography field", async () => {
+        const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+  <w:p><w:r><w:t>Body</w:t></w:r></w:p>
+  <w:p>
+    <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+    <w:r><w:instrText> ADDIN EN.REFLIST </w:instrText></w:r>
+    <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+    <w:r><w:t>1.</w:t><w:tab/><w:t>Reference text here.</w:t></w:r>
+  </w:p>
+  <w:p><w:r><w:t>2.</w:t><w:tab/><w:t>Second reference.</w:t></w:r>
+    <w:r><w:fldChar w:fldCharType="end"/></w:r>
+  </w:p>
+</w:body></w:document>`
+        const zip = new JSZip()
+        zip.file("word/document.xml", xml)
+        zip.file("word/styles.xml", STYLES_XML)
+        const importer = new DocxConvert(zip, "bib-field-test", MINIMAL_TEMPLATE, {})
+        const imported = await importer.init()
+        const texts = flatten(imported.content)
+            .filter(node => node.type === "text")
+            .map(node => node.text)
+            .join("")
+        expect(texts).toContain("Reference text here.")
+        expect(texts).toContain("Second reference.")
+    })
+})
+
 describe("DOCX import/export round trip with tables", () => {
     it("exports imported tables and re-imports them intact", async () => {
         const window = new Window({url: "http://localhost"})
@@ -386,5 +537,106 @@ describe("DOCX import/export round trip with tables", () => {
             global.document = prevDocument
             global.DOMParser = prevDOMParser
         }
+    })
+})
+
+describe("DOCX citation fields across tracked-change wrappers and managers", () => {
+    const escapeXml = value =>
+        value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+
+    const endNoteInstr = (recNum, name) =>
+        escapeXml(
+            ` ADDIN EN.CITE <EndNote><Cite><Author>${name}</Author><Year>2020</Year><RecNum>${recNum}</RecNum>` +
+                `<record><rec-number>${recNum}</rec-number><ref-type name="Journal Article">17</ref-type>` +
+                `<titles><title>Paper ${recNum}</title></titles>` +
+                `<contributors><authors><author>${name}, A.</author></authors></contributors>` +
+                `<dates><year>2020</year></dates></record></Cite></EndNote>`
+        )
+
+    const importXml = async xml => {
+        const zip = new JSZip()
+        zip.file(
+            "word/document.xml",
+            `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${xml}<w:sectPr/></w:body></w:document>`
+        )
+        zip.file("word/styles.xml", STYLES_XML)
+        const bibliography = {}
+        const importer = new DocxConvert(
+            zip,
+            "citation-wrapper-test",
+            MINIMAL_TEMPLATE,
+            bibliography
+        )
+        const imported = await importer.init()
+        return {imported, bibliography}
+    }
+
+    it("keeps both citations when one w:ins closes a field and opens the next", async () => {
+        const xml = `<w:p>
+          <w:ins><w:r><w:fldChar w:fldCharType="begin"/></w:r></w:ins>
+          <w:r><w:instrText xml:space="preserve">${endNoteInstr(1, "Smith")}</w:instrText></w:r>
+          <w:ins><w:r><w:fldChar w:fldCharType="separate"/></w:r></w:ins>
+          <w:r><w:t>(1)</w:t></w:r>
+          <w:ins>
+            <w:r><w:fldChar w:fldCharType="end"/></w:r>
+            <w:r><w:t>Between citations</w:t></w:r>
+            <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+          </w:ins>
+          <w:r><w:instrText xml:space="preserve">${endNoteInstr(2, "Jones")}</w:instrText></w:r>
+          <w:ins><w:r><w:fldChar w:fldCharType="separate"/></w:r></w:ins>
+          <w:r><w:t>(2)</w:t></w:r>
+          <w:ins><w:r><w:fldChar w:fldCharType="end"/></w:r></w:ins>
+        </w:p>`
+        const {imported, bibliography} = await importXml(xml)
+        const nodes = flatten(imported.content)
+        expect(nodes.filter(node => node.type === "citation")).toHaveLength(2)
+        expect(Object.keys(bibliography)).toHaveLength(2)
+        const texts = nodes
+            .filter(node => node.type === "text")
+            .map(node => node.text)
+            .join(" ")
+        expect(texts).toContain("Between citations")
+    })
+
+    it("imports Bibus, Reference Manager, RefWorks and BEC field citations", async () => {
+        const refmanXml =
+            '<Refman><Cite><Author>Malmberg</Author><Year>1995</Year><RecNum>10</RecNum>' +
+            '<MDL Ref_Type="Journal"><Title_Primary>Refman paper</Title_Primary>' +
+            '<Authors_Primary>Malmberg,K.</Authors_Primary><Periodical>Cardiol</Periodical>' +
+            '<Date_Primary>1995</Date_Primary></MDL></Cite></Refman>'
+        const xml = `<w:p>
+          <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+          <w:r><w:instrText xml:space="preserve">${escapeXml(
+              "ADDIN BibusRef<Id>5</Id><Author>Oubre, A Y</Author><Title>Bibus paper</Title><Journal>Diabetologia</Journal><Year>1997</Year><BibliographicType>ARTICLE</BibliographicType>"
+          )}</w:instrText></w:r>
+          <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>(A)</w:t></w:r>
+          <w:r><w:fldChar w:fldCharType="end"/></w:r>
+        </w:p>
+        <w:p>
+          <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+          <w:r><w:instrText xml:space="preserve">${escapeXml(`ADDIN REFMGR.CITE ${refmanXml}`)}</w:instrText></w:r>
+          <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>(B)</w:t></w:r>
+          <w:r><w:fldChar w:fldCharType="end"/></w:r>
+        </w:p>
+        <w:p>
+          <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+          <w:r><w:instrText>ADDIN RW.CITE{{20 Lee,Jan 2010; 21 Park,Kim 2012}}</w:instrText></w:r>
+          <w:r><w:fldChar w:fldCharType="end"/></w:r>
+        </w:p>
+        <w:p>
+          <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+          <w:r><w:instrText>ADDIN BEC{Lear, 2007, Health Aff, 26, 409-19}</w:instrText></w:r>
+          <w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>(C)</w:t></w:r>
+          <w:r><w:fldChar w:fldCharType="end"/></w:r>
+        </w:p>`
+        const {imported, bibliography} = await importXml(xml)
+        const citations = flatten(imported.content).filter(
+            node => node.type === "citation"
+        )
+        expect(citations).toHaveLength(4)
+        expect(Object.keys(bibliography).length).toBeGreaterThanOrEqual(5)
+        // The instruction-only RW.CITE field must render a citation node.
+        expect(citations[2].attrs.references.length).toBe(2)
     })
 })

@@ -17,6 +17,7 @@ interface ParagraphProperties {
     alignment?: string
     numbering?: {id: string; level: number} | null
     keepNext?: boolean
+    outlineLevel?: number
 }
 
 export interface RunProperties {
@@ -277,23 +278,75 @@ export class DocxParser {
                     id,
                     type,
                     name,
-                    isHeading: Boolean(
-                        (id && /heading\d+/i.test(id)) ||
-                            (basedOn && /heading\d+/i.test(basedOn))
-                    ),
-                    isCaption: Boolean(
-                        (id && /caption/i.test(id)) ||
-                            (basedOn && /caption/i.test(basedOn))
-                    ),
-                    level: id ? parseInt(id.match(/\d+/)?.[0] || "0") : 0,
+                    isHeading: false,
+                    isCaption: false,
+                    level: 0,
                     basedOn,
                     paragraphProps: this.extractParagraphProperties(style),
                     runProps: this.extractRunProperties(style)
                 }
             })
+            // Resolve heading/caption status after all styles are loaded so
+            // basedOn chains (which may point forward) can be followed, and
+            // localized style names / outline levels are recognized.
+            Object.values(this.styles).forEach(style => {
+                const level = this.resolveHeadingLevel(style.id)
+                style.isHeading = level !== null
+                style.level = level ?? 0
+                style.isCaption = this.resolveIsCaption(style.id)
+            })
         } catch (err) {
             console.warn("Could not parse styles", err)
         }
+    }
+
+    /** Resolve a heading level (1-6) through name, id, outline level and basedOn. */
+    resolveHeadingLevel(styleId: string): number | null {
+        const visited = new Set<string>()
+        let current: DocxStyle | undefined = this.styles[styleId]
+        while (current && !visited.has(current.id)) {
+            visited.add(current.id)
+            const name = (current.name || "").trim()
+            const nameMatch = name.match(/^heading\s*(\d+)/i)
+            const idMatch = (current.id || "").trim().match(/^heading\s*(\d+)/i)
+            let level: number | null = null
+            if (nameMatch) {
+                level = parseInt(nameMatch[1])
+            } else if (idMatch) {
+                level = parseInt(idMatch[1])
+            } else if (
+                typeof current.paragraphProps?.outlineLevel === "number" &&
+                current.paragraphProps.outlineLevel >= 0 &&
+                current.paragraphProps.outlineLevel <= 8
+            ) {
+                level = current.paragraphProps.outlineLevel + 1
+            }
+            if (level !== null && Number.isFinite(level) && level > 0) {
+                return Math.min(6, Math.max(1, level))
+            }
+            current = current.basedOn
+                ? this.styles[current.basedOn]
+                : undefined
+        }
+        return null
+    }
+
+    resolveIsCaption(styleId: string): boolean {
+        const visited = new Set<string>()
+        let current: DocxStyle | undefined = this.styles[styleId]
+        while (current && !visited.has(current.id)) {
+            visited.add(current.id)
+            if (
+                /caption/i.test(current.id || "") ||
+                /caption/i.test(current.name || "")
+            ) {
+                return true
+            }
+            current = current.basedOn
+                ? this.styles[current.basedOn]
+                : undefined
+        }
+        return false
     }
 
     isCodeStyle(styleId: string) {
@@ -348,11 +401,19 @@ export class DocxParser {
             return {}
         }
 
+        const outlineRaw = attr(pPr.query("w:outlineLvl"), "w:val")
+        const outlineLevel = outlineRaw === "" ? NaN : parseInt(outlineRaw)
+
         return {
             indent: this.extractIndentation(pPr),
             alignment: attr(pPr.query("w:jc"), "w:val"),
             numbering: this.extractNumbering(pPr),
-            keepNext: Boolean(pPr.query("w:keepNext"))
+            keepNext: Boolean(pPr.query("w:keepNext")),
+            ...(Number.isFinite(outlineLevel) &&
+            outlineLevel >= 0 &&
+            outlineLevel <= 8
+                ? {outlineLevel}
+                : {})
         }
     }
 

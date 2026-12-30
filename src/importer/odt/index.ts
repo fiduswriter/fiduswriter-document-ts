@@ -190,7 +190,7 @@ export class OdtImporter {
         }
 
         const title =
-            (convertedDoc.content as FidusNode).content?.[0].content?.[0].text ||
+            (convertedDoc.content as FidusNode).content?.[0]?.content?.[0]?.text ||
             "Untitled"
 
         const nativeImporter = new NativeImporter(

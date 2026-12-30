@@ -61,9 +61,10 @@ export function isDocxSdtBibliography(
  * Parse a citation from a DOCX field instruction and add any new bibliography
  * entries into `bibliography`.
  *
- * Handles all field-based citation managers: Zotero, Mendeley Desktop
- * (legacy), EndNote (both inline and fldData forms), Citavi (older ADDIN
- * form), and Word native (requires sourcesXml).
+ * Handles field-based citation managers supported by BiblioJSON: Zotero,
+ * Mendeley Desktop (legacy), EndNote (inline, fldData and older MDL XML),
+ * Reference Manager (REFMGR.CITE), Bibus, RefWorks Write-N-Cite, BEC, Citavi
+ * (older ADDIN form), and Word native (requires sourcesXml).
  */
 export function parseDocxFieldCitation(
     instrText: string,

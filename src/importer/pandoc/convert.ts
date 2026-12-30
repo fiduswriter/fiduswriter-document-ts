@@ -123,7 +123,6 @@ export class PandocConvert {
     bibliography: Record<string, BibDBEntry>
     images: Record<number, ImageDBEntry>
     language: string
-    SMALL_IMAGE_THRESHOLD: number
 
     constructor(
         doc: PandocDoc,
@@ -140,7 +139,6 @@ export class PandocConvert {
 
         this.language = this.getLanguage()
 
-        this.SMALL_IMAGE_THRESHOLD = 1.0 // Smaller images will be discarded (in inches)
     }
 
     private getLanguage(): string {
@@ -465,16 +463,23 @@ export class PandocConvert {
                 }
                 return blocks
             }
-            case "Header":
+            case "Header": {
+                // Fidus headings are heading1..heading6; Pandoc can emit deeper
+                // levels (e.g. RTF style mapping emits level 8 author lists).
+                const rawLevel = Number(block.c[0])
+                const level = Number.isFinite(rawLevel)
+                    ? Math.min(6, Math.max(1, Math.round(rawLevel)))
+                    : 1
                 return [
                     {
-                        type: `heading${block.c[0]}`,
+                        type: `heading${level}`,
                         attrs: {
-                            id: block.c[1][0]
+                            id: block.c[1][0] || `h${Math.random().toString(36).slice(2)}`
                         },
                         content: this.convertInlines(block.c[2])
                     }
                 ]
+            }
             case "BlockQuote":
                 return [
                     {
@@ -568,22 +573,11 @@ export class PandocConvert {
             case "Image": {
                 const imagePath = inline.c[2][0]
 
-                const widthInfo = inline.c[0][2].find(attr => attr[0] === "width")
-
-                if (widthInfo) {
-                    const width = parseFloat(widthInfo[1]) // in inches
-                    if (width < this.SMALL_IMAGE_THRESHOLD) {
-                        console.warn(
-                            `Skipping small decorative image: ${imagePath} (width: ${width}%)`
-                        )
-                        return null
-                    }
-                }
-
+                // Import all images, including narrow inline images and
+                // icons. Discarding by display width (<1 inch) dropped real
+                // equation previews, symbols and figures placed in columns.
                 const imageId = Math.floor(Math.random() * 1000000)
                 const imageTitle = imagePath.split("/").pop()
-
-                // Skip small decorative images
 
                 // Store image reference
                 this.images[imageId] = {

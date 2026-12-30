@@ -443,19 +443,39 @@ export class DocxConvert {
             .queryAll("w:pStyle", {"w:val": "Author"})
             .map((pStyle: XMLElement) => pStyle.closest("w:p"))
             .filter((p: XMLElement | null): p is XMLElement => p !== null)
-        authorNodes.forEach((authorNode: XMLElement) => {
-            const authorText = this.getTextContent(authorNode)
-            const [firstname = "", lastname = ""] = authorText.split(" ", 2)
-            authors.push({
-                type: "contributor",
-                attrs: {
-                    firstname,
-                    lastname,
-                    email: "",
-                    institution: ""
-                }
+        // Some Word templates apply an "Author"/"Author"-like paragraph
+        // style to the entire body. Only treat these paragraphs as author
+        // metadata when they form a small front-matter block; otherwise
+        // moving them out of the body would lose the whole document text.
+        const nonEmptyAuthorNodes = authorNodes.filter(node =>
+            Boolean(this.getTextContent(node).trim())
+        )
+        const totalAuthorChars = nonEmptyAuthorNodes.reduce(
+            (sum, node) => sum + this.getTextContent(node).length,
+            0
+        )
+        const totalParagraphs = body.queryAll("w:p").length
+        const looksLikeBodyStyle =
+            nonEmptyAuthorNodes.length > 15 ||
+            totalAuthorChars > 1000 ||
+            (totalParagraphs > 10 &&
+                nonEmptyAuthorNodes.length / totalParagraphs > 0.8)
+
+        if (!looksLikeBodyStyle) {
+            authorNodes.forEach((authorNode: XMLElement) => {
+                const authorText = this.getTextContent(authorNode)
+                const [firstname = "", lastname = ""] = authorText.split(" ", 2)
+                authors.push({
+                    type: "contributor",
+                    attrs: {
+                        firstname,
+                        lastname,
+                        email: "",
+                        institution: ""
+                    }
+                })
             })
-        })
+        }
         if (authors.length) {
             return {
                 content: authors,
@@ -570,21 +590,8 @@ export class DocxConvert {
             titleWords = [titleWords]
         }
         const headingPars = body
-            .queryAll("w:pStyle", {
-                "w:val": [
-                    "Heading1",
-                    "Heading2",
-                    "Heading3",
-                    "Heading4",
-                    "Heading5",
-                    "Heading6",
-                    "Heading7",
-                    "Heading8",
-                    "Heading9"
-                ]
-            })
-            .map((pStyle: XMLElement) => pStyle.closest("w:p"))
-            .filter((p: XMLElement | null): p is XMLElement => p !== null)
+            .queryAll("w:p")
+            .filter((p: XMLElement) => this.getParaStyle(p).isHeading)
         const header = headingPars.find((p: XMLElement) =>
             titleWords.includes(this.getTextContent(p).trim())
         )
@@ -795,23 +802,10 @@ export class DocxConvert {
             }
         }
 
-        // Fall back to first heading
+        // Fall back to first heading (including localized/custom heading styles)
         const headingPars = body
-            .queryAll("w:pStyle", {
-                "w:val": [
-                    "Heading1",
-                    "Heading2",
-                    "Heading3",
-                    "Heading4",
-                    "Heading5",
-                    "Heading6",
-                    "Heading7",
-                    "Heading8",
-                    "Heading9"
-                ]
-            })
-            .map((pStyle: XMLElement) => pStyle.closest("w:p"))
-            .filter((p: XMLElement | null): p is XMLElement => p !== null)
+            .queryAll("w:p")
+            .filter((p: XMLElement) => this.getParaStyle(p).isHeading)
         if (headingPars.length) {
             return {
                 content: inlineToPlainText(
@@ -833,16 +827,10 @@ export class DocxConvert {
     }
 
     inBibliography(node: XMLElement) {
-        // Check if we currently are in a field.
-        const currentField = this.currentFields[this.currentFields.length - 1]
-
-        if (
-            currentField &&
-            isDocxBibliographyField(currentField.instructions)
-        ) {
-            return true
-        }
-        // Check every SDT block inside this paragraph.
+        // Bibliography fields are kept as body content (see convertInline):
+        // their rendered reference list often contains entries that the
+        // citation-manager metadata does not include. Only structured SDT
+        // bibliography regions are still skipped.
         for (const sdt of node.queryAll("w:sdt")) {
             if (isDocxSdtBibliography(sdt)) {
                 return true
@@ -857,58 +845,97 @@ export class DocxConvert {
             return null
         }
         const inBibliography = this.inBibliography(node)
-        let converted: FidusNode | null
         const style = this.getParaStyle(node)
+        const hasVisual = this.hasVisualContent(node)
+        let converted: FidusNode | FidusNode[] | null = null
+
         if (style.isHeading) {
-            converted = this.convertHeading(node, style)
+            const heading = this.convertHeading(node, style)
+            if (hasVisual) {
+                const visuals = this.convertVisualBlocks(node)
+                converted = visuals.length ? [heading, ...visuals] : heading
+            } else {
+                converted = heading
+            }
         } else if (style.numbering) {
-            converted = this.convertListItem(node, style)
-        } else if (node.query("o:OLEObject")) {
-            converted = this.convertOleObject(node)
+            const list = this.convertListItem(node, style)
+            if (hasVisual) {
+                const visuals = this.convertVisualBlocks(node)
+                converted = visuals.length ? [list, ...visuals] : list
+            } else {
+                converted = list
+            }
+        } else if (style.isCaption && hasVisual) {
+            const captionBlock = this.convertParagraph(node)
+            const visuals = this.convertVisualBlocks(node, captionBlock, "after")
+            converted = visuals.length ? visuals : captionBlock
         } else if (
             style.isCaption &&
-            (node.query("w:drawing") || node.query("w:pict"))
-        ) {
-            converted = this.convertFigure(node, node)
-        } else if (
-            style.isCaption &&
-            (node.nextSibling?.query("w:drawing") ||
-                node.nextSibling?.query("w:pict")) &&
+            node.nextSibling &&
+            this.hasVisualContent(node.nextSibling) &&
             !skippedBlocks.includes(node.nextSibling)
         ) {
             skippedBlocks.push(node.nextSibling)
-            converted = this.convertFigure(node.nextSibling, node)
-        } else if (node.query("w:drawing") || node.query("w:pict")) {
+            const captionBlock = this.convertParagraph(node)
+            const visualBlocks = this.convertVisualBlocks(
+                node.nextSibling,
+                captionBlock,
+                "before"
+            )
+            const siblingInline = this.convertInline(node.nextSibling)
+            converted = visualBlocks
+            if (this.hasMeaningfulInlineNodes(siblingInline)) {
+                converted.push(
+                    this.convertParagraph(node.nextSibling, siblingInline)
+                )
+            }
+            if (!converted.length) {
+                converted = captionBlock
+            }
+        } else if (hasVisual) {
+            let captionBlock: FidusNode | null = null
+            let captionOrder: "before" | "after" = "after"
             if (
                 node.nextSibling &&
-                this.getParaStyle(node.nextSibling).isCaption
+                this.getParaStyle(node.nextSibling).isCaption &&
+                !skippedBlocks.includes(node.nextSibling) &&
+                !this.hasVisualContent(node.nextSibling)
             ) {
                 skippedBlocks.push(node.nextSibling)
-                converted = this.convertFigure(node, node.nextSibling)
+                captionBlock = this.convertParagraph(node.nextSibling)
+                captionOrder = "after"
+            }
+            const visualBlocks = this.convertVisualBlocks(
+                node,
+                captionBlock,
+                captionOrder
+            )
+            const inline = this.convertInline(node)
+            if (this.hasMeaningfulInlineNodes(inline)) {
+                converted = [
+                    this.convertParagraph(node, inline),
+                    ...visualBlocks
+                ]
+            } else if (visualBlocks.length) {
+                converted = visualBlocks
             } else {
-                converted = this.convertFigure(node)
+                converted = this.convertParagraph(node, inline)
             }
         } else {
             converted = this.convertParagraph(node)
         }
+
         if (inBibliography || this.inBibliography(node)) {
             // We skip bibliography paragraphs
             return null
         }
-        const wrapped = this.wrapTrackChanges(node, converted)
-        if (!wrapped) {
-            // Drawings we cannot represent (e.g. shapes containing only a
-            // text box) leave the block empty — recover the text-box
-            // content as regular blocks instead.
-            const textboxBlocks = this.convertTextboxes(node)
-            if (textboxBlocks.length) {
-                return textboxBlocks
-            }
-        }
-        return wrapped
+        return this.wrapTrackChanges(node, converted)
     }
 
-    wrapTrackChanges(node: XMLElement, content: FidusNode | null): FidusNode | null {
+    wrapTrackChanges(
+        node: XMLElement,
+        content: FidusNode | FidusNode[] | null
+    ): FidusNode | FidusNode[] | null {
         if (!content || !node.previousSibling) {
             return content
         }
@@ -916,11 +943,11 @@ export class DocxConvert {
         if (!track) {
             return content
         }
-
-        return {
-            ...content,
-            attrs: Object.assign({}, content.attrs || {}, {track})
-        }
+        const applyTrack = (item: FidusNode): FidusNode => ({
+            ...item,
+            attrs: Object.assign({}, item.attrs || {}, {track})
+        })
+        return Array.isArray(content) ? content.map(applyTrack) : applyTrack(content)
     }
 
     getTracksFromNode(node: XMLElement) {
@@ -981,9 +1008,10 @@ export class DocxConvert {
         }
     }
 
-    convertParagraph(node: XMLElement) {
+    convertParagraph(node: XMLElement, inlineNodes?: FidusNode[]) {
         const pStyle = node.query("w:pStyle")
         const styleId = attr(pStyle, "w:val")
+        const content = inlineNodes ?? this.convertInline(node)
 
         // Check if this is a code block (Code style or inherited from one)
         if (
@@ -999,22 +1027,382 @@ export class DocxConvert {
                     title: "",
                     id: ""
                 },
-                content: this.convertInline(node)
+                content
             }
         }
 
         return {
             type: "paragraph",
-            content: this.convertInline(node)
+            content
         }
     }
 
-    convertHeading(node: XMLElement, style: ParaStyle) {
+    hasMeaningfulInlineNodes(nodes: FidusNode[]): boolean {
+        return nodes.some(node => {
+            if (node.type === "text") {
+                return Boolean((node.text || "").trim())
+            }
+            return true
+        })
+    }
+
+    getAlternateContentBranch(alternate: XMLElement): XMLElement | undefined {
+        const choice = alternate.children.find(
+            (child): child is XMLElement =>
+                typeof child !== "string" && child.tagName === "mc:Choice"
+        )
+        if (choice) {
+            return choice
+        }
+        return alternate.children.find(
+            (child): child is XMLElement =>
+                typeof child !== "string" && child.tagName === "mc:Fallback"
+        )
+    }
+
+    hasVisualContent(node: XMLElement): boolean {
+        let found = false
+        const visualTags = new Set([
+            "w:drawing",
+            "w:pict",
+            "w:object",
+            "w:txbxContent",
+            "o:OLEObject"
+        ])
+        const visit = (parent: XMLElement) => {
+            if (found) {
+                return
+            }
+            for (const child of parent.children) {
+                if (typeof child === "string" || found) continue
+                if (child.tagName === "mc:Fallback") continue
+                if (child.tagName === "mc:AlternateContent") {
+                    const branch = this.getAlternateContentBranch(child)
+                    if (branch) {
+                        visit(branch)
+                    }
+                    continue
+                }
+                if (child.tagName && visualTags.has(child.tagName)) {
+                    found = true
+                    return
+                }
+                visit(child)
+            }
+        }
+        visit(node)
+        return found
+    }
+
+    /**
+     * Convert drawings, embedded objects, text boxes and VML pictures in a
+     * paragraph into block nodes. `mc:Fallback` branches are skipped when a
+     * `mc:Choice` exists so Word's duplicate fallback does not duplicate
+     * content, and nested text boxes are converted once.
+     */
+    convertVisualBlocks(
+        node: XMLElement,
+        captionBlock: FidusNode | null = null,
+        captionOrder: "before" | "after" = "after"
+    ): FidusNode[] {
+        const blocks: FidusNode[] = []
+        const visit = (parent: XMLElement) => {
+            for (const child of parent.children) {
+                if (typeof child === "string") continue
+                if (child.tagName === "mc:Fallback") continue
+                if (child.tagName === "mc:AlternateContent") {
+                    const branch = this.getAlternateContentBranch(child)
+                    if (branch) {
+                        visit(branch)
+                    }
+                    continue
+                }
+                if (child.tagName === "w:txbxContent") {
+                    blocks.push(...this.convertTextboxContent(child))
+                    continue
+                }
+                if (child.tagName === "w:drawing") {
+                    blocks.push(...this.convertDrawingElement(child))
+                    this.collectTextBoxes(child).forEach(textbox =>
+                        blocks.push(...this.convertTextboxContent(textbox))
+                    )
+                    continue
+                }
+                if (child.tagName === "w:pict") {
+                    blocks.push(...this.convertPictElement(child))
+                    this.collectTextBoxes(child).forEach(textbox =>
+                        blocks.push(...this.convertTextboxContent(textbox))
+                    )
+                    continue
+                }
+                if (child.tagName === "w:object") {
+                    const oleFigure = this.convertOleObject(child)
+                    if (oleFigure) {
+                        blocks.push(oleFigure)
+                    } else {
+                        // No OLE relationship: fall back to the preview/content.
+                        visit(child)
+                    }
+                    continue
+                }
+                if (child.tagName === "o:OLEObject") {
+                    const oleFigure = this.convertOleObject(child)
+                    if (oleFigure) {
+                        blocks.push(oleFigure)
+                    }
+                    continue
+                }
+                visit(child)
+            }
+        }
+        visit(node)
+        if (captionBlock) {
+            const firstFigure = blocks.find(item => item.type === "figure")
+            if (firstFigure) {
+                this.attachFigureCaption(firstFigure, captionBlock, captionOrder)
+            } else {
+                blocks.push(captionBlock)
+            }
+        }
+        return blocks
+    }
+
+    collectTextBoxes(node: XMLElement): XMLElement[] {
+        const result: XMLElement[] = []
+        const visit = (parent: XMLElement) => {
+            for (const child of parent.children) {
+                if (typeof child === "string") continue
+                if (child.tagName === "mc:Fallback") continue
+                if (child.tagName === "mc:AlternateContent") {
+                    const branch = this.getAlternateContentBranch(child)
+                    if (branch) {
+                        visit(branch)
+                    }
+                    continue
+                }
+                if (child.tagName === "w:txbxContent") {
+                    result.push(child)
+                    continue
+                }
+                visit(child)
+            }
+        }
+        visit(node)
+        return result
+    }
+
+    convertTextboxContent(textbox: XMLElement): FidusNode[] {
+        const blocks: FidusNode[] = []
+        const pushBlock = (block: FidusNode | FidusNode[] | null) => {
+            if (!block) return
+            if (Array.isArray(block)) {
+                blocks.push(...block)
+            } else {
+                blocks.push(block)
+            }
+        }
+        const collectChildren = (parent: XMLElement) => {
+            parent.children.forEach(child => {
+                if (typeof child === "string") return
+                if (child.tagName === "mc:Fallback") return
+                if (child.tagName === "mc:AlternateContent") {
+                    const branch = this.getAlternateContentBranch(child)
+                    if (branch) collectChildren(branch)
+                    return
+                }
+                if (child.tagName === "w:p") {
+                    pushBlock(this.convertBlock(child, []))
+                } else if (child.tagName === "w:tbl") {
+                    pushBlock(this.convertTable(child))
+                } else if (child.tagName === "w:txbxContent") {
+                    blocks.push(...this.convertTextboxContent(child))
+                } else if (
+                    child.tagName === "w:sdt" ||
+                    child.tagName === "w:customXml"
+                ) {
+                    collectChildren(child)
+                }
+            })
+        }
+        collectChildren(textbox)
+        return blocks
+    }
+
+    attachFigureCaption(
+        figure: FidusNode,
+        captionBlock: FidusNode,
+        captionOrder: "before" | "after"
+    ): void {
+        const captionContent = captionBlock.content || []
+        const captionNode: FidusNode = {
+            type: "figure_caption",
+            content: captionContent
+        }
+        const existing = (figure.content || []).findIndex(
+            node => node.type === "figure_caption"
+        )
+        if (existing >= 0) {
+            figure.content![existing] = captionNode
+        } else {
+            figure.content = figure.content || []
+            if (captionOrder === "before") {
+                figure.content.unshift(captionNode)
+            } else {
+                figure.content.push(captionNode)
+            }
+        }
+        figure.attrs = Object.assign({}, figure.attrs || {}, {
+            caption: true
+        })
+    }
+
+    convertImageRelationship(
+        rId: string,
+        width: number,
+        height: number,
+        title?: string
+    ): FidusNode | null {
+        const rel = this.parser.relationships[rId]
+        if (!rel) {
+            return null
+        }
+        const imagePath = rel.target.split("/").pop() || rel.target
+        const imageBlob = this.parser.images[imagePath]
+        if (!imageBlob) {
+            return null
+        }
+        const imageId = Math.floor(Math.random() * 1000000)
+        this.images[imageId] = {
+            id: imageId,
+            title: title || imagePath,
+            image: imagePath,
+            file: imageBlob,
+            copyright: {
+                holder: false,
+                year: false,
+                freeToRead: true,
+                licenses: []
+            },
+            checksum: 0,
+            width,
+            height
+        }
         return {
-            type: `heading${style.level}`,
+            type: "figure",
+            attrs: {
+                id: randomFigureId(),
+                aligned: "center",
+                width: 100,
+                caption: false
+            },
+            content: [
+                {
+                    type: "image",
+                    attrs: {
+                        image: imageId
+                    }
+                },
+                {type: "figure_caption"}
+            ]
+        }
+    }
+
+    convertDrawingElement(drawing: XMLElement): FidusNode[] {
+        const figures: FidusNode[] = []
+        const size = drawing.query("a:ext")
+        const width = parseInt(attr(size, "cx") || "0") / 9525 // In EMUs
+        const height = parseInt(attr(size, "cy") || "0") / 9525
+        const blips = drawing
+            .queryAll("a:blip")
+            .filter((blip: XMLElement) => !blip.closest("w:txbxContent"))
+        for (const blip of blips) {
+            const rId =
+                attr(blip, "r:embed") ||
+                attr(blip, "r:id") ||
+                attr(blip, "r:link")
+            if (!rId) continue
+            const figure = this.convertImageRelationship(rId, width, height)
+            if (figure) figures.push(figure)
+        }
+        if (!figures.length) {
+            // Content without a document-model representation (charts,
+            // SmartArt): render a snapshot from the package part.
+            const chart = drawing.query("c:chart")
+            if (chart) {
+                const figure = this.chartSnapshotFigure(chart)
+                if (figure) figures.push(figure)
+            } else {
+                const relIds = drawing.query("dgm:relIds")
+                if (relIds) {
+                    const figure = this.smartArtSnapshotFigure(relIds)
+                    if (figure) figures.push(figure)
+                }
+            }
+        }
+        return figures
+    }
+
+    parseVmlDimensions(style: string): {width: number; height: number} {
+        const parse = (prop: string): number => {
+            const match = style.match(
+                new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([0-9.]+)\\s*(pt|in|cm|mm|px)?`, "i")
+            )
+            if (!match) return 0
+            const value = parseFloat(match[1])
+            const unit = (match[2] || "pt").toLowerCase()
+            if (!Number.isFinite(value)) return 0
+            switch (unit) {
+                case "in":
+                    return value * 96
+                case "cm":
+                    return (value * 96) / 2.54
+                case "mm":
+                    return (value * 96) / 25.4
+                case "px":
+                    return value
+                default:
+                    return (value * 96) / 72
+            }
+        }
+        const width = parse("width")
+        const height = parse("height")
+        return {
+            width: width || 300,
+            height: height || 200
+        }
+    }
+
+    convertPictElement(pict: XMLElement): FidusNode[] {
+        const figures: FidusNode[] = []
+        const imageDataNodes = pict
+            .queryAll("v:imagedata")
+            .filter((imagedata: XMLElement) => !imagedata.closest("w:txbxContent"))
+        for (const imagedata of imageDataNodes) {
+            const rId =
+                attr(imagedata, "r:id") ||
+                attr(imagedata, "o:relid") ||
+                attr(imagedata, "r:link")
+            if (!rId) continue
+            const shape = imagedata.closest("v:shape") || pict
+            const dims = this.parseVmlDimensions(attr(shape, "style"))
+            const figure = this.convertImageRelationship(
+                rId,
+                dims.width,
+                dims.height,
+                attr(imagedata, "o:title") || undefined
+            )
+            if (figure) figures.push(figure)
+        }
+        return figures
+    }
+
+    convertHeading(node: XMLElement, style: ParaStyle) {
+        const level = Math.min(6, Math.max(1, style.level || 1))
+        return {
+            type: `heading${level}`,
             attrs: {
                 id: randomHeadingId(),
-                level: style.level
+                level
             },
             content: this.convertInline(node)
         }
@@ -1166,121 +1554,6 @@ export class DocxConvert {
             100,
             filename
         )
-    }
-
-    /** Convert the paragraphs inside text boxes into regular blocks. */
-    convertTextboxes(node: XMLElement): FidusNode[] {
-        const blocks: FidusNode[] = []
-        node.queryAll("w:txbxContent").forEach((textbox: XMLElement) => {
-            textbox.children
-                .filter(
-                    (child): child is XMLElement =>
-                        typeof child !== "string" && child.tagName === "w:p"
-                )
-                .forEach((paragraph: XMLElement) => {
-                    const block = this.convertBlock(paragraph, [])
-                    if (block) {
-                        if (Array.isArray(block)) {
-                            blocks.push(...block)
-                        } else {
-                            blocks.push(block)
-                        }
-                    }
-                })
-        })
-        return blocks
-    }
-
-    convertFigure(node: XMLElement, captionNode: XMLElement | null = null) {
-        let captionBlock, captionOrder
-        if (captionNode) {
-            captionBlock = this.convertParagraph(captionNode)
-            captionOrder = node.nextSibling === captionNode ? "after" : "before"
-        }
-
-        const drawing = node.query("w:drawing")
-        if (!drawing) {
-            return null
-        }
-
-        const blip = drawing.query("a:blip")
-        if (!blip) {
-            // Content without a document-model representation (charts,
-            // SmartArt): render a snapshot from the package part and keep
-            // it as an SVG image so nothing reads as lost.
-            const chart = drawing.query("c:chart")
-            if (chart) {
-                return this.chartSnapshotFigure(chart)
-            }
-            const relIds = drawing.query("dgm:relIds")
-            if (relIds) {
-                return this.smartArtSnapshotFigure(relIds)
-            }
-            return null
-        }
-
-        const rId = attr(blip, "r:embed")
-        const rel = this.parser.relationships[rId]
-        if (!rel) {
-            return null
-        }
-
-        const imagePath = rel.target.split("/").pop() || rel.target
-        const imageBlob = this.parser.images[imagePath]
-
-        if (!imageBlob) {
-            return null
-        }
-
-        // <a:ext cx="5753598" cy="4463556" />
-        //
-        const size = drawing.query("a:ext")
-        const width = parseInt(attr(size, "cx") || "0") / 9525 // In EMUs
-        const height = parseInt(attr(size, "cy") || "0") / 9525 // In EMUs
-
-        const imageId = Math.floor(Math.random() * 1000000)
-        this.images[imageId] = {
-            id: imageId,
-            title: imagePath,
-            image: imagePath,
-            file: imageBlob,
-
-            copyright: {
-                holder: false,
-                year: false,
-                freeToRead: true,
-                licenses: []
-            },
-            checksum: 0,
-            width,
-            height
-        }
-
-        const image: FidusNode = {
-            type: "image",
-            attrs: {
-                image: imageId
-            }
-        }
-
-        const caption: FidusNode = {
-            type: "figure_caption",
-            content: captionBlock?.content || []
-        }
-
-        const content =
-            captionOrder === "before" ? [caption, image] : [image, caption]
-
-        return {
-            type: "figure",
-            attrs: {
-                id: randomFigureId(),
-                aligned: "center",
-                width: 100,
-                caption: !!captionBlock
-            },
-            content
-        }
     }
 
     convertTable(node: XMLElement): FidusNode | null {
@@ -1441,8 +1714,26 @@ export class DocxConvert {
         return content
     }
 
-    convertInline(node: XMLElement, enclosingTrack: FidusMark | null = null) {
-        const content: FidusNode[] = []
+    getDirectChild(node: XMLElement, tagName: string): XMLElement | undefined {
+        return node.children.find(
+            (child): child is XMLElement =>
+                typeof child !== "string" && child.tagName === tagName
+        )
+    }
+
+    convertInline(
+        node: XMLElement,
+        enclosingTrack: FidusMark | null = null,
+        sharedContent?: FidusNode[]
+    ) {
+        const content = sharedContent ?? []
+
+        const currentTarget = (): FidusNode[] => {
+            const top = this.currentFields[this.currentFields.length - 1]
+            if (!top) return content
+            if (isDocxBibliographyField(top.instructions)) return content
+            return top.status === "display" ? top.display : content
+        }
 
         // We'll process all inline nodes in document order
         node.children
@@ -1454,13 +1745,20 @@ export class DocxConvert {
             if (currentField) {
                 if (currentField.status === "instruction") {
                     // We're currently inside the instruction part of a fieldChar
-                    const instrText = child.query("w:instrText")
+                    const instrText = this.getDirectChild(child, "w:instrText")
                     if (instrText) {
                         currentField.instructions += instrText.textContent
                     }
                 }
-                if (currentField.status === "display") {
-                    // We're currently inside the display part of a fieldChar
+                if (
+                    currentField.status === "display" &&
+                    !isDocxBibliographyField(currentField.instructions)
+                ) {
+                    // We're currently inside the display part of a fieldChar.
+                    // Bibliography fields keep their rendered reference list
+                    // in the body instead of being discarded: the structured
+                    // bibliography database may not contain every rendered
+                    // entry (e.g. uncited or partially parsed EndNote refs).
                     contentReceiver = currentField.display
                 }
             }
@@ -1471,7 +1769,7 @@ export class DocxConvert {
             }
             if (child.tagName === "w:r") {
                 // A run
-                const fieldChar = child.query("w:fldChar")
+                const fieldChar = this.getDirectChild(child, "w:fldChar")
                 if (fieldChar) {
                     let currentField: FieldState | undefined
                     let rendercurrentField = false
@@ -1491,15 +1789,19 @@ export class DocxConvert {
                         contentReceiver = currentField.display
                     } else if (type === "end") {
                         currentField = this.currentFields.pop()
-                        // If a fieldChar is closed and there was no display part,
-                        // or it is inside another fieldChar, do nothing
+                        const isTopLevel = this.currentFields.length === 0
                         if (
                             currentField &&
-                            currentField.status === "display" &&
-                            this.currentFields.length === 0
+                            (currentField.status === "display" ||
+                                (isTopLevel &&
+                                    isDocxCitationField(
+                                        currentField.instructions.trim()
+                                    )))
                         ) {
                             rendercurrentField = true
-                            contentReceiver = content
+                            if (isTopLevel) {
+                                contentReceiver = content
+                            }
                         }
                     }
                     // Capture base64-encoded field data (used by EndNote)
@@ -1509,48 +1811,34 @@ export class DocxConvert {
                     }
 
                     if (rendercurrentField && currentField) {
+                        const outerField =
+                            this.currentFields[this.currentFields.length - 1]
+                        let target: FidusNode[]
+                        if (!outerField) {
+                            target = content
+                        } else if (
+                            isDocxBibliographyField(outerField.instructions)
+                        ) {
+                            // Bibliography fields keep their rendered content
+                            // in the body; nested fields (e.g. HYPERLINK)
+                            // render at the current position.
+                            target = content
+                        } else {
+                            target = outerField.display
+                        }
                         this.renderField(currentField).forEach((node: FidusNode) =>
-                            contentReceiver.push(node)
+                            target.push(node)
                         )
                     }
                     return
                 }
 
-                // Process footnote references
-                const footnoteRef = child.query("w:footnoteReference")
-                if (footnoteRef) {
-                    const footnoteId = attr(footnoteRef, "w:id")
-                    if (this.parser.footnotes[footnoteId]) {
-                        contentReceiver.push(this.convertFootnote(footnoteId))
-                    }
-                    return
-                }
-
-                // Process endnote references
-                const endnoteRef = child.query("w:endnoteReference")
-                if (endnoteRef) {
-                    const endnoteId = attr(endnoteRef, "w:id")
-                    if (this.parser.endnotes[endnoteId]) {
-                        contentReceiver.push(
-                            this.convertFootnote(endnoteId, true)
-                        )
-                    }
-                    return
-                }
-
-                // Process text with formatting
-                const text =
-                    child.query("w:t")?.textContent ||
-                    child.query("w:delText")?.textContent
-                if (!text) {
-                    // Process line breaks
-                    if (child.query("w:br")) {
-                        contentReceiver.push({type: "hard_break"})
-                    }
-                    return
-                }
-
-                const rPr = child.query("w:rPr")
+                // Process direct run children in order. A single w:r can
+                // contain multiple w:t elements separated by tabs, breaks,
+                // footnote references, etc.; only the first one must not be
+                // taken and the rest dropped. Drawings/text boxes inside a
+                // run are handled at block level by convertVisualBlocks.
+                const rPr = this.getDirectChild(child, "w:rPr")
                 const formatting = rPr
                     ? this.parser.extractRunProperties(rPr)
                     : {}
@@ -1572,20 +1860,79 @@ export class DocxConvert {
                 ) {
                     marks.push(enclosingTrack)
                 }
-                contentReceiver.push({
-                    type: "text",
-                    text,
-                    marks
-                })
+
+                for (const part of child.children) {
+                    if (typeof part === "string" || !part.tagName) continue
+                    switch (part.tagName) {
+                        case "w:t":
+                        case "w:delText": {
+                            const text = part.textContent
+                            if (text) {
+                                contentReceiver.push({
+                                    type: "text",
+                                    text,
+                                    marks
+                                })
+                            }
+                            break
+                        }
+                        case "w:tab":
+                            contentReceiver.push({
+                                type: "text",
+                                text: "\t",
+                                marks
+                            })
+                            break
+                        case "w:br":
+                        case "w:cr":
+                            contentReceiver.push({type: "hard_break"})
+                            break
+                        case "w:noBreakHyphen":
+                            contentReceiver.push({
+                                type: "text",
+                                text: "\u2011",
+                                marks
+                            })
+                            break
+                        case "w:softHyphen":
+                            contentReceiver.push({
+                                type: "text",
+                                text: "\u00ad",
+                                marks
+                            })
+                            break
+                        case "w:footnoteReference": {
+                            const footnoteId = attr(part, "w:id")
+                            if (this.parser.footnotes[footnoteId]) {
+                                contentReceiver.push(
+                                    this.convertFootnote(footnoteId)
+                                )
+                            }
+                            break
+                        }
+                        case "w:endnoteReference": {
+                            const endnoteId = attr(part, "w:id")
+                            if (this.parser.endnotes[endnoteId]) {
+                                contentReceiver.push(
+                                    this.convertFootnote(endnoteId, true)
+                                )
+                            }
+                            break
+                        }
+                        default:
+                            // rPr/proofErr/drawing/pict/object/instrText/
+                            // content controls etc. are handled elsewhere or
+                            // carry no direct text.
+                            break
+                    }
+                }
             } else if (
                 child.tagName === "w:ins" ||
                 child.tagName === "w:del"
             ) {
                 // Run-level tracked-change wrapper. The recursion picks up
                 // the insertion/deletion via closest().
-                this.convertInline(child).forEach((node: FidusNode) =>
-                    contentReceiver.push(node)
-                )
+                this.convertInline(child, enclosingTrack, content)
             } else if (
                 child.tagName === "w:moveTo" ||
                 child.tagName === "w:moveFrom"
@@ -1596,9 +1943,7 @@ export class DocxConvert {
                     child,
                     child.tagName === "w:moveTo" ? "insertion" : "deletion"
                 )
-                this.convertInline(child, trackMark).forEach(
-                    (node: FidusNode) => contentReceiver.push(node)
-                )
+                this.convertInline(child, trackMark, content)
             } else if (child.tagName === "w:fldSimple") {
                 // Simple field: instruction in the w:instr attribute, cached
                 // display in the child runs.
@@ -1617,15 +1962,21 @@ export class DocxConvert {
                 child.tagName === "w:permEnd" ||
                 child.tagName === "w:bookmarkStart" ||
                 child.tagName === "w:bookmarkEnd" ||
+                child.tagName === "w:smartTagPr" ||
                 child.tagName === "w:moveFromRangeStart" ||
                 child.tagName === "w:moveFromRangeEnd" ||
                 child.tagName === "w:moveToRangeStart" ||
                 child.tagName === "w:moveToRangeEnd" ||
-                child.tagName === "w:customXml" ||
                 child.tagName === "w:sectPr"
             ) {
                 // Markup/processing metadata without document content.
                 return
+            } else if (
+                child.tagName === "w:smartTag" ||
+                child.tagName === "w:customXml"
+            ) {
+                // Transparent wrappers around inline runs/content.
+                this.convertInline(child, enclosingTrack, content)
             } else if (child.tagName === "w:commentRangeStart") {
                 const commentId = attr(child, "w:id")
                 if (commentId && this.parser.comments[commentId]) {
@@ -1648,7 +1999,8 @@ export class DocxConvert {
                 // Comment reference - just skip it (we already handle the range)
                 return
             } else if (child.tagName === "w:hyperlink") {
-                // Process hyperlink
+                // Process hyperlink. Convert the inline children first so
+                // formatting, fields and equations inside the link survive.
                 const rId = attr(child, "r:id")
                 const anchor = attr(child, "w:anchor")
                 const relationship = rId ? this.parser.relationships[rId] : null
@@ -1656,50 +2008,45 @@ export class DocxConvert {
                     relationship?.target || (anchor ? `#${anchor}` : null)
 
                 if (href) {
-                    const runs = child.queryAll("w:r")
-                    const text = runs
-                        .map((run: XMLElement) => run.query("w:t")?.textContent || "")
+                    const linkChildren = this.convertInline(child)
+                    const text = inlineToPlainText(linkChildren)
+                        .map(node => node.text || "")
                         .join("")
-
-                    if (text) {
+                    if (text || linkChildren.length) {
                         // Check if this is an internal link (bookmark reference) that should be a cross-reference
                         if (anchor && this.referenceTargets[anchor]) {
-                            // If the link text is similar to the target text, treat it as a cross-reference
                             const target = this.referenceTargets[anchor]
                             const targetText = target.text || anchor
-
-                            // Compare normalized versions to check if text matches target
                             if (
                                 normalizeText(text) ===
                                     normalizeText(targetText) ||
-                                // Also check for "Figure X: " or "Table X: " style references
                                 text.match(
                                     /^(Figure|Table|Equation)\s+\d+(\.\d+)*(\:|\.)?\s*$/i
                                 )
                             ) {
-                                contentReceiver.push(
+                                currentTarget().push(
                                     this.convertCrossReference(anchor, text)
                                 )
                                 return
                             }
                         }
-
-                        // Otherwise, treat as a normal link
-                        const rPr = runs[0]?.query("w:rPr")
-                        const formatting = rPr
-                            ? this.parser.extractRunProperties(rPr)
-                            : {}
-
-                        const marks = this.getCurrentMarks(formatting)
-                        marks.push({
-                            type: "link",
-                            attrs: {href, title: text}
-                        })
-                        contentReceiver.push({
-                            type: "text",
-                            text,
-                            marks
-                        })
+                        linkChildren
+                            .map((node: FidusNode) => {
+                                const marks = [
+                                    ...(node.marks || []),
+                                    {
+                                        type: "link",
+                                        attrs: {href, title: text}
+                                    }
+                                ]
+                                return {
+                                    ...node,
+                                    marks
+                                }
+                            })
+                            .forEach((node: FidusNode) =>
+                                currentTarget().push(node)
+                            )
                     }
                 }
             } else if (child.tagName === "m:oMath") {
@@ -1710,9 +2057,7 @@ export class DocxConvert {
             } else if (child.tagName === "m:oMathPara") {
                 // Display math paragraph: contains one or more m:oMath
                 // elements plus property nodes we can skip.
-                this.convertInline(child).forEach((node: FidusNode) =>
-                    contentReceiver.push(node)
-                )
+                this.convertInline(child, enclosingTrack, content)
             } else if (child.tagName === "m:oMathParaPr") {
                 return
             } else if (child.tagName === "w:sdt") {
@@ -1724,6 +2069,22 @@ export class DocxConvert {
                     )
                     if (citationNode) {
                         contentReceiver.push(citationNode)
+                    }
+                } else if (isDocxSdtBibliography(child)) {
+                    // Rendered bibliography region; the bibliography is
+                    // imported separately into the bibliography database.
+                    return
+                } else {
+                    // Ordinary inline content control: unwrap its content.
+                    const sdtContent =
+                        this.getDirectChild(child, "w:sdtContent") ||
+                        child.query("w:sdtContent")
+                    if (sdtContent) {
+                        this.convertInline(
+                            sdtContent,
+                            enclosingTrack,
+                            content
+                        )
                     }
                 }
             } else if (child.tagName === "w:pPr") {
@@ -1754,25 +2115,21 @@ export class DocxConvert {
             }
         })
 
-        // Find headings (with styles like Heading1, Heading2, etc.)
-        document.queryAll("w:pStyle").forEach((pStyle: XMLElement) => {
-            const val = attr(pStyle, "w:val")
-            if (val && val.match(/^Heading\d+$/)) {
-                const paragraph = pStyle.closest("w:p")
-                if (paragraph) {
-                    const text = this.getTextContent(paragraph)
-                    // Create an ID from the heading text
-                    const id = text
-                        .trim()
-                        .toLowerCase()
-                        .replace(/[^\w\s-]/g, "")
-                        .replace(/\s+/g, "-")
+        // Find headings (including localized/custom heading styles)
+        document.queryAll("w:p").forEach((paragraph: XMLElement) => {
+            if (this.getParaStyle(paragraph).isHeading) {
+                const text = this.getTextContent(paragraph)
+                // Create an ID from the heading text
+                const id = text
+                    .trim()
+                    .toLowerCase()
+                    .replace(/[^\w\s-]/g, "")
+                    .replace(/\s+/g, "-")
 
-                    targets[id] = {
-                        id: id,
-                        type: "heading",
-                        text: text
-                    }
+                targets[id] = {
+                    id: id,
+                    type: "heading",
+                    text: text
                 }
             }
         })
@@ -1934,7 +2291,11 @@ export class DocxConvert {
                 this.sourcesXml,
                 this.bibliography
             )
-            return cite ? [cite] : []
+            // If the field does not contain enough metadata to create a
+            // citation node (e.g. a Zotero field that only links to a local
+            // library item), keep the visible field result instead of
+            // dropping the citation text.
+            return cite ? [cite] : field.display || []
         } else if (isDocxBibliographyField(instr)) {
             // We don't render the contents of bibliography fields
             return []

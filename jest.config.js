@@ -1,6 +1,10 @@
 /** @type {import('jest').Config} */
 export default {
     rootDir: ".",
+    // Keep the transform cache inside the repository. /tmp may be a small
+    // tmpfs with per-user quota limits in dev/CI containers, which makes
+    // Jest fail with "UNKNOWN: unknown error, write" during pre-commit.
+    cacheDirectory: "<rootDir>/node_modules/.cache/jest",
     testEnvironment: "node",
     extensionsToTreatAsEsm: [".ts"],
     transform: {

@@ -10,7 +10,9 @@ const fastXMLParserOptions = {
     processEntities: true,
     suppressUnpairedNode: false,
     suppressEmptyNode: true,
-    trimValues: false
+    trimValues: false,
+    parseTagValue: false,
+    parseAttributeValue: false
 }
 
 export const isLeaf = (tagName: string | undefined): boolean =>
@@ -46,8 +48,11 @@ export class XMLElement {
     }
 
     get children(): Array<XMLElement | string> {
-        // Return child elements if they exist, or an empty array if none
-        return (this.node[this.tagName!] as Array<XMLElement | string>) || []
+        // Return child elements if they exist, or an empty array if none.
+        // Leaf nodes (tag #text etc.) store a string/value instead of an
+        // array; treat them as having no child elements.
+        const value = this.node[this.tagName!]
+        return Array.isArray(value) ? (value as Array<XMLElement | string>) : []
     }
 
     get attributes(): Record<string, unknown> {
