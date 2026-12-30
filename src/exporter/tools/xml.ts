@@ -49,9 +49,13 @@ export class XMLElement {
 
     get children(): Array<XMLElement | string> {
         // Return child elements if they exist, or an empty array if none.
-        // Leaf nodes (tag #text etc.) store a string/value instead of an
-        // array; treat them as having no child elements.
-        const value = this.node[this.tagName!]
+        // Leaf nodes (#text, __cdata, #comment) may store their payload as an
+        // array of raw objects (e.g. comments); they have no child elements.
+        const tagName = this.tagName
+        if (!tagName || isLeaf(tagName)) {
+            return []
+        }
+        const value = this.node[tagName]
         return Array.isArray(value) ? (value as Array<XMLElement | string>) : []
     }
 

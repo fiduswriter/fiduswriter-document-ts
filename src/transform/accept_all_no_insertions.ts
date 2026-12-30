@@ -1,4 +1,4 @@
-import {Node} from "prosemirror-model"
+import type {Node} from "prosemirror-model"
 import {Mapping, RemoveMarkStep, Transform} from "prosemirror-transform"
 
 import {fnSchema} from "../schema/footnotes.js"
@@ -13,6 +13,34 @@ export function acceptAllNoInsertions(doc: Node): Node {
     // and no dependence on view.
     const tr = new Transform(doc),
         map = new Mapping()
+
+    const mappedMarkRange = (node: Node, pos: number) => {
+        const from = map.map(pos),
+            to = map.map(pos + node.nodeSize)
+        if (from < 0 || from >= to || to > tr.doc.content.size) {
+            return null
+        }
+        return {from, to}
+    }
+
+    const setMarkupIfPresent = (
+        node: Node,
+        pos: number,
+        attrs: Record<string, unknown>
+    ) => {
+        const mappedPos = map.map(pos)
+        const current = tr.doc.nodeAt(mappedPos)
+        if (!current || current.type !== node.type) {
+            return
+        }
+        tr.setNodeMarkup(
+            mappedPos,
+            null,
+            Object.assign({}, current.attrs, attrs),
+            current.marks
+        )
+    }
+
     doc.descendants((node, pos) => {
         const deletionTrack = node.attrs.track
                 ? node.attrs.track.find(
@@ -46,14 +74,9 @@ export function acceptAllNoInsertions(doc: Node): Node {
                 cleanFnDoc = acceptAllNoInsertions(fnDoc),
                 fnChange = !fnDoc.eq(cleanFnDoc)
             if (fnChange) {
-                tr.setNodeMarkup(
-                    map.map(pos),
-                    null,
-                    Object.assign({}, node.attrs, {
-                        footnote: cleanFnDoc.firstChild!.toJSON().content
-                    }),
-                    node.marks
-                )
+                setMarkupIfPresent(node, pos, {
+                    footnote: cleanFnDoc.firstChild!.toJSON().content
+                })
             }
         }
         if (deletionTrack) {
@@ -67,44 +90,40 @@ export function acceptAllNoInsertions(doc: Node): Node {
             }
         } else if (insertionTrack) {
             if (node.isInline) {
-                tr.step(
-                    new RemoveMarkStep(
-                        map.map(pos),
-                        map.map(pos + node.nodeSize),
-                        insertionTrack
+                const range = mappedMarkRange(node, pos)
+                if (range) {
+                    tr.maybeStep(
+                        new RemoveMarkStep(
+                            range.from,
+                            range.to,
+                            insertionTrack
+                        )
                     )
-                )
+                }
             } else {
                 const track = node.attrs.track.filter(
                     (track: Track) => track !== insertionTrack
                 )
-                tr.setNodeMarkup(
-                    map.map(pos),
-                    null,
-                    Object.assign({}, node.attrs, {track}),
-                    node.marks
-                )
+                setMarkupIfPresent(node, pos, {track})
             }
         }
         if (node.isInline && formatChangeMark) {
-            tr.step(
-                new RemoveMarkStep(
-                    map.map(pos),
-                    map.map(pos + node.nodeSize),
-                    formatChangeMark
+            const range = mappedMarkRange(node, pos)
+            if (range) {
+                tr.maybeStep(
+                    new RemoveMarkStep(
+                        range.from,
+                        range.to,
+                        formatChangeMark
+                    )
                 )
-            )
+            }
         }
         if (blockChangeTrack) {
             const track = node.attrs.track.filter(
-                (track: Track) => track.type !== blockChangeTrack
+                (track: Track) => track.type !== blockChangeTrack.type
             )
-            tr.setNodeMarkup(
-                map.map(pos),
-                null,
-                Object.assign({}, node.attrs, {track}),
-                node.marks
-            )
+            setMarkupIfPresent(node, pos, {track})
         }
         return true
     })

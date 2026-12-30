@@ -411,6 +411,28 @@ describe("DOCX importer regression fixes", () => {
         expect(output.doc?.title).toBe("Untitled")
     })
 
+    it("ignores XML comments inside paragraphs while scanning for visual content", async () => {
+        const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+  <!-- document-level comment -->
+  <w:p><!-- paragraph comment --><w:r><w:t>Text with comment</w:t></w:r></w:p>
+</w:body></w:document>`
+        const zip = new JSZip()
+        zip.file("word/document.xml", xml)
+        zip.file("word/styles.xml", STYLES_XML)
+        const imported = await new DocxConvert(
+            zip,
+            "xml-comment-test",
+            MINIMAL_TEMPLATE,
+            {}
+        ).init()
+        const texts = flatten(imported.content)
+            .filter(node => node.type === "text")
+            .map(node => node.text)
+            .join("")
+        expect(texts).toContain("Text with comment")
+    })
+
     it("merges sections that resolve to the same template part id", async () => {
         const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>

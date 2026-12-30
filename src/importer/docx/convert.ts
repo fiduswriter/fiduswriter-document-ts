@@ -2119,6 +2119,9 @@ export class DocxConvert {
                 // Paragraph properties are block-level metadata; ignore when
                 // extracting inline content.
                 return
+            } else if (child.tagName === "#comment") {
+                // XML comments carry no document content.
+                return
             } else {
                 console.warn("unhandled node", child)
             }
