@@ -2,13 +2,13 @@ import OrderedMap from "orderedmap"
 import type {Node, NodeSpec} from "prosemirror-model"
 import {Schema} from "prosemirror-model"
 import {marks, nodes} from "prosemirror-schema-basic"
-import {tableNodes} from "prosemirror-tables"
 import {
     anchor,
     annotation_tag,
     blockquote,
     bullet_list,
     citation,
+    code,
     comment,
     cross_reference,
     deletion,
@@ -30,13 +30,21 @@ import {
     list_item,
     ordered_list,
     paragraph,
+    sub,
+    sup,
+    table,
+    table_body,
+    table_caption,
+    table_cell,
+    table_header,
+    table_row,
     underline
 } from "./common/index.js"
 
 const footnotecontainer: NodeSpec = {
     group: "part",
     selectable: false,
-    content: "(block|table_block)+",
+    content: "block+",
     marks: "annotation",
     parseDOM: [{tag: "div.footnote-container"}],
     toDOM(_node: Node) {
@@ -73,13 +81,22 @@ const spec = {
         cross_reference,
         ordered_list,
         bullet_list,
-        list_item
+        list_item,
+        table,
+        table_caption,
+        table_body,
+        table_row,
+        table_cell,
+        table_header
     }),
     marks: OrderedMap.from({
         em: marks.em,
         strong: marks.strong,
         link,
         underline,
+        sup,
+        sub,
+        code,
         anchor,
         comment,
         annotation_tag,
@@ -88,42 +105,5 @@ const spec = {
         format_change
     })
 }
-
-spec.nodes = spec.nodes.append(
-    tableNodes({
-        tableGroup: "table_block",
-        cellContent: "block+",
-        cellAttributes: {}
-    })
-)
-
-const tableSpec = spec.nodes.get("table") || {}
-spec.nodes = spec.nodes.update(
-    "table",
-    Object.assign({}, tableSpec, {
-        attrs: {
-            track: {default: []}
-        },
-        parseDOM: [
-            {
-                tag: "table",
-                getAttrs(dom: HTMLElement) {
-                    return {
-                        track: dom.dataset.track
-                            ? JSON.parse(dom.dataset.track)
-                            : []
-                    }
-                }
-            }
-        ],
-        toDOM(node: Node) {
-            const attrs: Record<string, unknown> = {}
-            if (node.attrs.track.length) {
-                attrs["data-track"] = JSON.stringify(node.attrs.track)
-            }
-            return ["table", attrs, ["tbody", 0]]
-        }
-    })
-)
 
 export const fnSchema = new Schema(spec)

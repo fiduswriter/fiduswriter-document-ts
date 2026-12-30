@@ -22,8 +22,8 @@ importers:
         specifier: ^3.4.2
         version: 3.4.2(prettier@3.9.10)
       bibliojson:
-        specifier: ^4.2.0
-        version: 4.2.0
+        specifier: ^4.2.1
+        version: 4.2.1
       citeproc-plus:
         specifier: ^2.0.4
         version: 2.0.4
@@ -1433,8 +1433,8 @@ packages:
     engines: {node: '>=6.0.0'}
     hasBin: true
 
-  bibliojson@4.2.0:
-    resolution: {integrity: sha512-6Vq5WMzDEC3tCIzluYuJnq8GVQij8MPo5vAMbZnIyOPXcgotc2oKFA7nUww0LW/rwVNdljj26UjjNzGeujDJvg==}
+  bibliojson@4.2.1:
+    resolution: {integrity: sha512-K/gBEnwu5owdxmTaI/9cO7A67S4gsemJkSN4ZfXURvC/4JrQSFFCN6MqKxneSyNQlc6m6EssSta++D7Zgs/uxQ==}
     engines: {node: '>=22'}
 
   boolbase@1.0.0:
@@ -3895,7 +3895,7 @@ snapshots:
 
   baseline-browser-mapping@2.11.28: {}
 
-  bibliojson@4.2.0:
+  bibliojson@4.2.1:
     dependencies:
       xregexp: 5.1.3
 

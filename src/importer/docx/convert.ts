@@ -268,6 +268,36 @@ export class DocxConvert {
                 })
             }
         })
+        // Add or merge a main content part. A Fidus document must not contain
+        // two parts with the same id, so sections that resolve to the same
+        // template part (or to the default body) are merged in document order.
+        const addRichtextPart = (
+            attrs: Record<string, unknown>,
+            content: FidusNode[]
+        ) => {
+            if (!content.length) {
+                return
+            }
+            const partId = attrs.id || "body"
+            const existing = document.content.find(
+                (part: FidusNode) =>
+                    part.type === "richtext_part" &&
+                    (part.attrs?.id || "body") === partId
+            )
+            if (existing) {
+                existing.content = [
+                    ...(existing.content || []),
+                    ...content
+                ]
+                return
+            }
+            document.content.push({
+                type: "richtext_part",
+                attrs,
+                content
+            })
+        }
+
         // Extract main content sections
         const sections = this.groupContentIntoSections(body)
         // Map sections to template parts
@@ -277,9 +307,8 @@ export class DocxConvert {
                 templateParts
             )
             if (templatePart) {
-                document.content.push({
-                    type: "richtext_part",
-                    attrs: {
+                addRichtextPart(
+                    {
                         title: templatePart.attrs?.title,
                         id: templatePart.attrs?.id,
                         metadata: templatePart.attrs?.metadata || undefined,
@@ -289,8 +318,8 @@ export class DocxConvert {
                             "link"
                         ]
                     },
-                    content: section.content
-                })
+                    section.content
+                )
             }
         })
 
@@ -307,15 +336,14 @@ export class DocxConvert {
                 (part: FidusNode) => !part.attrs?.metadata && part.type === "richtext_part"
             )
 
-            document.content.push({
-                type: "richtext_part",
-                attrs: {
+            addRichtextPart(
+                {
                     title: bodyTemplatePart?.attrs?.title || "Body",
                     id: bodyTemplatePart?.attrs?.id || "body",
                     marks: ["strong", "em", "link"]
                 },
-                content: unassignedContent
-            })
+                unassignedContent
+            )
         }
 
         return document as FidusDoc

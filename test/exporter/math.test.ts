@@ -1,6 +1,23 @@
 import {ensureMathJax, latexToSvg} from "../../src/exporter/html/math.js"
 import {HTMLExporterConvert} from "../../src/exporter/html/convert.js"
 import {htmlExportTemplate} from "../../src/exporter/html/templates.js"
+import {escapeOmmlText} from "../../src/exporter/docx/math.js"
+
+describe("escapeOmmlText", () => {
+    it("escapes XML special characters inside OMML text runs", () => {
+        const omml =
+            '<m:oMath><m:r><m:t xml:space="preserve">θ<20 & a>b</m:t></m:r></m:oMath>'
+        expect(escapeOmmlText(omml)).toBe(
+            '<m:oMath><m:r><m:t xml:space="preserve">θ&lt;20 &amp; a&gt;b</m:t></m:r></m:oMath>'
+        )
+    })
+
+    it("leaves OMML markup and attributes untouched", () => {
+        const omml =
+            '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>'
+        expect(escapeOmmlText(omml)).toBe(omml)
+    })
+})
 
 describe("latexToSvg (MathJax TeX→SVG)", () => {
     it("returns null before MathJax is initialised", () => {

@@ -690,14 +690,35 @@ export class ODTExporterRender {
         // Process multi-block structured tags first (BEGIN...END across paragraphs)
         this.processMultiBlockStructuredTags(textBlocks, tags)
 
+        // Pair each placeholder block with the next unused tag of that title.
+        // Documents can contain several parts with the same id (legacy
+        // imports), yielding duplicate tag titles; sharing one mutable
+        // tag.block across blocks would try to render a detached block twice.
+        const tagTitles: string[] = []
+        const tagQueues = new Map<string, Tag[]>()
+        tags.forEach(tag => {
+            if (!tag.title) {
+                return
+            }
+            if (!tagQueues.has(tag.title)) {
+                tagQueues.set(tag.title, [])
+                tagTitles.push(tag.title)
+            }
+            tagQueues.get(tag.title)!.push(tag)
+        })
+
         textBlocks.forEach(block => {
             if (block.parentElement?.tagName === "text:deletion") {
                 // Inside of tracked changes deletion, don't do anything
                 return
             }
             const text = block.textContent
-            tags.forEach((tag: Tag) => {
-                const tagString = tag.title
+            const matchedTags: Tag[] = []
+            for (const tagTitle of tagTitles) {
+                if (!block.parentElement) {
+                    break
+                }
+                const tagString = tagTitle
                 const hasInlineTag =
                     text.includes(`{${tagString}}`) ||
                     text.includes(`{${tagString}:format=`)
@@ -705,21 +726,25 @@ export class ODTExporterRender {
                 const hasIfTag =
                     text.includes(`{IF(${tagString}.`) ||
                     text.includes(`{IF(ctx.`)
-                if (hasInlineTag || hasBeginTag || hasIfTag) {
-                    tag.block = block
-                    if (tag.title) {
-                        if (hasInlineTag && tag.title[0] === "@") {
-                            this.blockRender(tag, richtext, citations)
-                        } else if (hasInlineTag && tag.title[0] !== "@") {
-                            this.inlineRender(tag)
-                        }
-                    }
+                if (!(hasInlineTag || hasBeginTag || hasIfTag)) {
+                    continue
                 }
-            })
+                const tag = tagQueues.get(tagTitle)!.shift()
+                if (!tag) {
+                    continue
+                }
+                tag.block = block
+                matchedTags.push(tag)
+                if (hasInlineTag && tagTitle[0] === "@") {
+                    this.blockRender(tag, richtext, citations)
+                } else if (hasInlineTag) {
+                    this.inlineRender(tag)
+                }
+            }
 
             // Parse structured tags (BEGIN...END and IF...ENDIF)
-            tags.forEach((tag: Tag) => {
-                if (tag.block) {
+            matchedTags.forEach(tag => {
+                if (tag.block?.parentElement) {
                     this.parseStructuredTags(tag.block, tag)
                 }
             })

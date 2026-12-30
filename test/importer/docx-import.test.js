@@ -411,6 +411,42 @@ describe("DOCX importer regression fixes", () => {
         expect(output.doc?.title).toBe("Untitled")
     })
 
+    it("merges sections that resolve to the same template part id", async () => {
+        const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+  <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Doc Title</w:t></w:r></w:p>
+  <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Funding body agreements</w:t></w:r></w:p>
+  <w:p><w:r><w:t>First part.</w:t></w:r></w:p>
+  <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>TITLE: Study</w:t></w:r></w:p>
+  <w:p><w:r><w:t>Second part.</w:t></w:r></w:p>
+</w:body></w:document>`
+        const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>
+</w:styles>`
+        const zip = new JSZip()
+        zip.file("word/document.xml", xml)
+        zip.file("word/styles.xml", styles)
+        const imported = await new DocxConvert(
+            zip,
+            "duplicate-parts-test",
+            MINIMAL_TEMPLATE,
+            {}
+        ).init()
+        const parts = imported.content.content.filter(
+            node => node.type === "richtext_part"
+        )
+        expect(parts.length).toBe(1)
+        expect(parts[0].attrs.id || "body").toBe("body")
+        const texts = flatten(imported.content)
+            .filter(node => node.type === "text")
+            .map(node => node.text)
+            .join("")
+        expect(texts).toContain("First part.")
+        expect(texts).toContain("Second part.")
+    })
+
     it("preserves the visible text of an EndNote bibliography field", async () => {
         const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>

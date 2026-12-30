@@ -759,12 +759,31 @@ export class DOCXExporterRender {
         // Process multi-block structured tags first (BEGIN...END across paragraphs)
         this.processMultiBlockStructuredTags(blocks, tags)
 
+        // Pair each placeholder block with the next unused tag of that title.
+        // Documents can contain several parts with the same id (legacy
+        // imports), yielding duplicate tag titles; without separate tags
+        // both would point at the same block and the other block would never
+        // be replaced.
+        const tagTitles: string[] = []
+        const tagQueues = new Map<string, TagData[]>()
+        tags.forEach(tag => {
+            if (!tag.title) {
+                return
+            }
+            if (!tagQueues.has(tag.title)) {
+                tagQueues.set(tag.title, [])
+                tagTitles.push(tag.title)
+            }
+            tagQueues.get(tag.title)!.push(tag)
+        })
+
         const currentTags: TagData[] = []
         blocks.forEach(block => {
             // Assuming there is nothing outside of <w:t>...</w:t>
             const text = block.textContent
-            tags.forEach(tag => {
-                const tagString = tag.title
+            const newTags: TagData[] = []
+            for (const tagTitle of tagTitles) {
+                const tagString = tagTitle
                 const hasInlineTag =
                     text.includes(`{${tagString}}`) ||
                     text.includes(`{${tagString}:format=`)
@@ -772,16 +791,20 @@ export class DOCXExporterRender {
                 const hasIfTag =
                     text.includes(`{IF(${tagString}.`) ||
                     text.includes(`{IF(ctx.`)
-                if (hasInlineTag || hasBeginTag || hasIfTag) {
-                    currentTags.push(tag)
-                    tag.block = block
-                    // We don't worry about the same tag appearing twice in the document,
-                    // as that would make no sense.
+                if (!(hasInlineTag || hasBeginTag || hasIfTag)) {
+                    continue
                 }
-            })
+                const tag = tagQueues.get(tagTitle)!.shift()
+                if (!tag) {
+                    continue
+                }
+                newTags.push(tag)
+                currentTags.push(tag)
+                tag.block = block
+            }
 
             // Parse structured tags (BEGIN...END and IF...ENDIF)
-            currentTags.forEach(tag => {
+            newTags.forEach(tag => {
                 if (tag.block) {
                     this.parseStructuredTags(tag.block, tag)
                 }
